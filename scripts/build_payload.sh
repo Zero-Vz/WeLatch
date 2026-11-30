@@ -13,7 +13,7 @@ unzip -o -q "$AAR" classes.jar -d build/classes
 mv build/classes/classes.jar build/classes/our.jar
 
 CORE_AAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/top.canyie.pine/core" -name 'core-0.3.0.aar' | head -1)
-XPOSED_AAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/top.canyie.pine/xposed" -name 'xposed-0.3.0.aar' | head -1)
+XPOSED_AAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/top.canyie.pine/xposed" -name 'xposed-0.2.0.aar' | head -1)
 [ -n "$CORE_AAR" ] && [ -n "$XPOSED_AAR" ] || { echo "Pine AARs not found" >&2; exit 1; }
 
 mkdir -p build/classes/core build/classes/xposed
