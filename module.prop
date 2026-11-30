@@ -1,0 +1,6 @@
+id=recall_guard
+name=Recall Guard
+version=0.1.0
+versionCode=100
+author=silentguard
+description=Single-purpose WeChat anti-recall module for 8.0.79_3182 Play. Includes KernelSU/APatch WebUI switch and status. No other enhancements.

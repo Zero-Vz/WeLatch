@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Recall Guard</title>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="top">
+        <div>
+          <p class="eyebrow">RECALL GUARD</p>
+          <h1>微信防撤回</h1>
+        </div>
+        <span class="pill" id="module-state">读取中</span>
+      </header>
+
+      <section class="card main-card">
+        <div class="row">
+          <div>
+            <h2>防撤回总开关</h2>
+            <p class="desc">关闭后 payload 会直接放行所有撤回流程；开启后拦截接收与自己发出的撤回。</p>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="anti-recall-switch" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <p class="value" id="config-value"></p>
+      </section>
+
+      <section class="card">
+        <h2>运行状态</h2>
+        <pre id="status-output" class="status">尚未读取到 payload 状态。请先启用模块并完全重启微信。</pre>
+      </section>
+
+      <section class="actions">
+        <button type="button" id="btn-refresh">刷新状态</button>
+        <button type="button" id="btn-restart" class="primary">重启微信</button>
+      </section>
+
+      <p class="footnote">切换开关立即对之后的消息生效；若 payload 尚未注入，请完全结束微信后重新打开。</p>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

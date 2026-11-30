@@ -1,0 +1,4 @@
+#!/system/bin/sh
+STATE=/data/adb/recall_guard
+rm -f "$STATE/config" "$STATE/status.json" "$STATE/webui.log" "$STATE/logcat.log"
+rmdir "$STATE" 2>/dev/null || true

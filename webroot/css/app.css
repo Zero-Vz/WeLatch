@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --rg-bg: #f5f6f8;
+  --rg-card: #ffffff;
+  --rg-text: #1b1f24;
+  --rg-muted: #6b7280;
+  --rg-accent: #2563eb;
+  --rg-border: #e5e7eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --rg-bg: #121317;
+    --rg-card: #1c1f26;
+    --rg-text: #eef1f5;
+    --rg-muted: #a1a7b3;
+    --rg-accent: #60a5fa;
+    --rg-border: #2e323b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--rg-bg); color: var(--rg-text); }
+.page { max-width: 680px; margin: 0 auto; padding: 20px 16px 48px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.eyebrow { margin: 0; font-size: 12px; letter-spacing: .14em; color: var(--rg-muted); }
+h1 { margin: 4px 0 0; font-size: 24px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+.desc { margin: 0; color: var(--rg-muted); font-size: 13px; line-height: 1.5; }
+.pill { padding: 6px 12px; border-radius: 999px; background: var(--rg-card); border: 1px solid var(--rg-border); font-size: 12px; }
+.card { background: var(--rg-card); border: 1px solid var(--rg-border); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+.main-card .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.value { margin: 14px 0 0; font-family: ui-monospace, monospace; font-size: 12px; color: var(--rg-muted); }
+.switch { position: relative; display: inline-block; width: 48px; height: 28px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; inset: 0; background: #9ca3af; border-radius: 999px; transition: .2s; }
+.slider:before { content: ""; position: absolute; width: 22px; height: 22px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+.switch input:checked + .slider { background: var(--rg-accent); }
+.switch input:checked + .slider:before { transform: translateX(20px); }
+.status { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5; color: var(--rg-muted); margin: 0; }
+.actions { display: flex; gap: 10px; }
+button { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid var(--rg-border); background: var(--rg-card); color: var(--rg-text); font-size: 14px; }
+button.primary { background: var(--rg-accent); color: #fff; border-color: transparent; }
+.footnote { margin-top: 16px; font-size: 12px; color: var(--rg-muted); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.toast.show { opacity: 1; }

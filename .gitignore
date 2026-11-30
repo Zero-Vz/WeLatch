@@ -1,0 +1,7 @@
+.gradle/
+build/
+*.zip
+payload/antirecall.dex
+zygisk/*.so
+libpine.so
+.DS_Store

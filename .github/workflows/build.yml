@@ -1,0 +1,57 @@
+name: Build Recall Guard
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Build payload library
+        run: gradle :payload:assembleRelease --no-daemon
+
+      - name: Convert classes to DEX and extract Pine
+        run: |
+          chmod +x scripts/build_payload.sh
+          ./scripts/build_payload.sh
+
+      - name: Build Zygisk native loader
+        run: |
+          cmake -S src/native -B build/native \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-27 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native --parallel 2
+          mkdir -p zygisk
+          cp build/native/librecall_guard_zygisk.so zygisk/arm64-v8a.so
+
+      - name: Package Magisk module
+        run: |
+          zip -r RecallGuard.zip \
+            module.prop customize.sh uninstall.sh action.sh config.sh \
+            payload libpine.so zygisk webroot
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RecallGuard
+          path: RecallGuard.zip
