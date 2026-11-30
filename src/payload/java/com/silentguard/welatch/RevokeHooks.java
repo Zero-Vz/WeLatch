@@ -67,8 +67,8 @@ final class RevokeHooks {
                             Object msg = param.args[0];
                             if (msg == null) return;
                             try {
-                                String talker = (String) call(msg, "N0");
-                                Object id = call(msg, "I0");
+                                String talker = (String) RevokeHooks.call(msg, "N0");
+                                Object id = RevokeHooks.call(msg, "I0");
                                 long serverId = id instanceof Number ? ((Number) id).longValue() : 0L;
                                 pending.put(param.thisObject, new MsgRef(talker, serverId));
                             } catch (Throwable ignored) {
