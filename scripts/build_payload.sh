@@ -20,9 +20,9 @@ mkdir -p build/classes/core build/classes/xposed
 unzip -o -q "$CORE_AAR" classes.jar -d build/classes/core
 unzip -o -q "$XPOSED_AAR" classes.jar -d build/classes/xposed
 
-D8=$(find "$ANDROID_HOME/build-tools" -name d8 -type f | sort | tail -1)
-chmod +x "$D8"
-"$D8" \
+D8_JAR=$(find "$ANDROID_HOME/build-tools/35.0.0" -name 'd8.jar' -type f | head -1)
+[ -n "$D8_JAR" ] || { echo "d8.jar not found" >&2; exit 1; }
+java -cp "$D8_JAR" com.android.tools.r8.D8 \
   --lib "$ANDROID_HOME/platforms/android-35/android.jar" \
   --min-api 27 \
   --output payload/antirecall.dex \
