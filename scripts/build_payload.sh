@@ -22,13 +22,15 @@ unzip -o -q "$XPOSED_AAR" classes.jar -d build/classes/xposed
 
 D8_JAR=$(find "$ANDROID_HOME/build-tools/35.0.0" -name 'd8.jar' -type f | head -1)
 [ -n "$D8_JAR" ] || { echo "d8.jar not found" >&2; exit 1; }
+rm -f payload/classes.dex payload/antirecall.dex
 java -cp "$D8_JAR" com.android.tools.r8.D8 \
   --lib "$ANDROID_HOME/platforms/android-35/android.jar" \
   --min-api 27 \
-  --output payload/antirecall.dex \
+  --output payload \
   build/classes/our.jar \
   build/classes/core/classes.jar \
   build/classes/xposed/classes.jar
+mv payload/classes.dex payload/antirecall.dex
 
 unzip -o -q "$CORE_AAR" jni/arm64-v8a/libpine.so -d build/classes/core
 cp build/classes/core/jni/arm64-v8a/libpine.so libpine.so
