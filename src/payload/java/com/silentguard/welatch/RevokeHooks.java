@@ -1,4 +1,4 @@
-package com.silentguard.recallguard;
+package com.silentguard.welatch;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;

@@ -1,4 +1,4 @@
-package com.silentguard.recallguard;
+package com.silentguard.welatch;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -10,7 +10,7 @@ final class Config {
     private static boolean cached = true;
 
     static boolean enabled() {
-        File file = new File(getDataDir(), "files/recall_guard/config");
+        File file = new File(getDataDir(), "files/welatch/config");
         long mtime = file.lastModified();
         if (mtime == lastModified) return cached;
         lastModified = mtime;

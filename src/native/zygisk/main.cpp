@@ -7,7 +7,7 @@
 
 #include "zygisk.hpp"
 
-#define LOG_TAG "RecallGuard"
+#define LOG_TAG "WeLatch"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
@@ -15,9 +15,9 @@ namespace {
 
 constexpr const char *TARGET_PACKAGE = "com.tencent.mm";
 constexpr const char *DEX_PATH =
-        "/data/data/com.tencent.mm/files/recall_guard/payload/antirecall.dex";
+        "/data/data/com.tencent.mm/files/welatch/payload/antirecall.dex";
 constexpr const char *PINE_PATH =
-        "/data/data/com.tencent.mm/files/recall_guard/native/libpine.so";
+        "/data/data/com.tencent.mm/files/welatch/native/libpine.so";
 
 std::vector<jbyte> read_file(const char *path) {
     std::vector<jbyte> out;
@@ -84,7 +84,7 @@ void load_payload(JNIEnv *env) {
 
     jmethodID load_class = env->GetMethodID(class_loader_class, "loadClass",
                                             "(Ljava/lang/String;)Ljava/lang/Class;");
-    jstring entry_name = env->NewStringUTF("com.silentguard.recallguard.HookEntry");
+    jstring entry_name = env->NewStringUTF("com.silentguard.welatch.HookEntry");
     jclass entry = static_cast<jclass>(env->CallObjectMethod(dex_loader, load_class, entry_name));
     if (entry == nullptr || env->ExceptionCheck()) {
         LOGE("failed to load HookEntry");
@@ -103,7 +103,7 @@ void load_payload(JNIEnv *env) {
     LOGI("payload loaded");
 }
 
-class RecallGuardModule : public zygisk::ModuleBase {
+class WeLatchModule : public zygisk::ModuleBase {
 public:
     void onLoad(zygisk::Api *api, JNIEnv *env) override {
         api_ = api;
@@ -128,4 +128,4 @@ private:
 
 }  // namespace
 
-REGISTER_ZYGISK_MODULE(RecallGuardModule)
+REGISTER_ZYGISK_MODULE(WeLatchModule)

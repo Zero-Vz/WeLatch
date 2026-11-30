@@ -3,7 +3,7 @@ MODDIR=${0%/*}
 CONFIG=$MODDIR/config.sh
 export PATH=/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.runtime/bin:$PATH
 
-echo "Recall Guard status"
+echo "WeLatch status"
 "$CONFIG" get
 "$CONFIG" status
 

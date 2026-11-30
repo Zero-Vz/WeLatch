@@ -5,7 +5,7 @@ if [ "$BOOTMODE" = true ] && [ -z "$MAGISK_VER_CODE$KSU$APATCH" ]; then
 fi
 [ "$ARCH" = arm64 ] || abort "! Only arm64-v8a is supported: $ARCH"
 
-ui_print "- Checking Recall Guard package"
+ui_print "- Checking WeLatch package"
 for entry in module.prop customize.sh uninstall.sh action.sh config.sh \
              payload/antirecall.dex zygisk/arm64-v8a.so libpine.so \
              webroot/index.html webroot/css/app.css \
@@ -15,7 +15,7 @@ do
     abort "! Missing module entry: $entry (build the payload and native loader first)"
 done
 
-STATE=/data/adb/recall_guard
+STATE=/data/adb/welatch
 mkdir -p "$STATE"
 if [ ! -f "$STATE/config" ]; then
   printf 'target=com.tencent.mm\nanti_recall=1\n' > "$STATE/config"
@@ -41,7 +41,7 @@ done
 
 APP_DIR="/data/data/$TARGET_PKG"
 if [ -d "$APP_DIR" ]; then
-  RUNTIME="$APP_DIR/files/recall_guard"
+  RUNTIME="$APP_DIR/files/welatch"
   mkdir -p "$RUNTIME/payload" "$RUNTIME/native"
   cp "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
   cp "$MODPATH/libpine.so" "$RUNTIME/native/libpine.so"

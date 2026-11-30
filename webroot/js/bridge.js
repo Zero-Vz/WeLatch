@@ -1,6 +1,6 @@
 import { exec, toast } from "./kernelsu.js";
 
-const CONFIG = "/data/adb/modules/recall_guard/config.sh";
+const CONFIG = "/data/adb/modules/welatch/config.sh";
 
 export function hasShellBridge() {
   return typeof window.ksu?.exec === "function";

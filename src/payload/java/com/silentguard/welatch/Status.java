@@ -1,4 +1,4 @@
-package com.silentguard.recallguard;
+package com.silentguard.welatch;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +22,7 @@ final class Status {
 
     static void flush() {
         try {
-            File dir = new File(Config.getDataDir(), "files/recall_guard");
+            File dir = new File(Config.getDataDir(), "files/welatch");
             if (!dir.isDirectory()) dir.mkdirs();
             String json = "{\"hooked\":" + (entryHooked && selfHooked) +
                     ",\"entryHooked\":" + entryHooked +

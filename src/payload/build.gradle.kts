@@ -1,7 +1,7 @@
 plugins { id("com.android.library") }
 
 android {
-    namespace = "com.silentguard.recallguard"
+    namespace = "com.silentguard.welatch"
     compileSdk = 35
 
     defaultConfig { minSdk = 27 }

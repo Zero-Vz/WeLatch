@@ -1,5 +1,5 @@
 #!/system/bin/sh
-STATE=/data/adb/recall_guard
+STATE=/data/adb/welatch
 mkdir -p "$STATE"
 [ -f "$STATE/config" ] || printf 'target=com.tencent.mm\nanti_recall=1\n' > "$STATE/config"
 
@@ -16,13 +16,13 @@ case "$1" in
       mv -f "$STATE/config.tmp" "$STATE/config"
     TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
     if [ -n "$TARGET" ] && [ -d "/data/data/$TARGET" ]; then
-      mkdir -p "/data/data/$TARGET/files/recall_guard"
+      mkdir -p "/data/data/$TARGET/files/welatch"
       awk -F= -v OFS='=' -v v="$2" '$1=="anti_recall"{$2=v}1' \
-        "/data/data/$TARGET/files/recall_guard/config" > "/data/data/$TARGET/files/recall_guard/config.tmp" 2>/dev/null ||
-        printf 'target=%s\nanti_recall=%s\n' "$TARGET" "$2" > "/data/data/$TARGET/files/recall_guard/config.tmp"
-      mv -f "/data/data/$TARGET/files/recall_guard/config.tmp" "/data/data/$TARGET/files/recall_guard/config"
-      chown -R "$(stat -c '%u:%g' "/data/data/$TARGET" 2>/dev/null || echo 0)" "/data/data/$TARGET/files/recall_guard" 2>/dev/null || true
-      chmod -R 0700 "/data/data/$TARGET/files/recall_guard" 2>/dev/null || true
+        "/data/data/$TARGET/files/welatch/config" > "/data/data/$TARGET/files/welatch/config.tmp" 2>/dev/null ||
+        printf 'target=%s\nanti_recall=%s\n' "$TARGET" "$2" > "/data/data/$TARGET/files/welatch/config.tmp"
+      mv -f "/data/data/$TARGET/files/welatch/config.tmp" "/data/data/$TARGET/files/welatch/config"
+      chown -R "$(stat -c '%u:%g' "/data/data/$TARGET" 2>/dev/null || echo 0)" "/data/data/$TARGET/files/welatch" 2>/dev/null || true
+      chmod -R 0700 "/data/data/$TARGET/files/welatch" 2>/dev/null || true
     fi
     ;;
   status)
@@ -30,7 +30,7 @@ case "$1" in
       cat "$STATE/status.json"
     else
       TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
-      APP_STATUS="/data/data/$TARGET/files/recall_guard/status.json"
+      APP_STATUS="/data/data/$TARGET/files/welatch/status.json"
       if [ -n "$TARGET" ] && [ -r "$APP_STATUS" ]; then
         cat "$APP_STATUS"
       else

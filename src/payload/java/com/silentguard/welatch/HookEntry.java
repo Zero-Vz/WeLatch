@@ -1,4 +1,4 @@
-package com.silentguard.recallguard;
+package com.silentguard.welatch;
 
 import android.app.Application;
 

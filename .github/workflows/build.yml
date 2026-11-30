@@ -1,4 +1,4 @@
-name: Build Recall Guard
+name: Build WeLatch
 
 on:
   push:
@@ -43,15 +43,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --parallel 2
           mkdir -p zygisk
-          cp build/native/librecall_guard_zygisk.so zygisk/arm64-v8a.so
+          cp build/native/libwelatch_zygisk.so zygisk/arm64-v8a.so
 
       - name: Package Magisk module
         run: |
-          zip -r RecallGuard.zip \
+          zip -r WeLatch.zip \
             module.prop customize.sh uninstall.sh action.sh config.sh \
             payload libpine.so zygisk webroot
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RecallGuard
-          path: RecallGuard.zip
+          name: WeLatch
+          path: WeLatch.zip
