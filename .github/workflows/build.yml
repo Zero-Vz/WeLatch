@@ -9,6 +9,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - uses: actions/checkout@v4
 
@@ -17,12 +21,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
+          [ -n "$SDKMANAGER" ] || { echo "sdkmanager not found" >&2; exit 1; }
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "$SDKMANAGER" --list_installed | grep -E 'platforms;android-35|build-tools;35.0.0|ndk;27.2.12479018'
 
       - uses: gradle/actions/setup-gradle@v3
 
@@ -49,7 +55,7 @@ jobs:
         run: |
           zip -r WeLatch.zip \
             module.prop customize.sh uninstall.sh action.sh config.sh \
-            payload libpine.so zygisk webroot
+            payload/antirecall.dex libpine.so zygisk webroot
 
       - uses: actions/upload-artifact@v4
         with:
