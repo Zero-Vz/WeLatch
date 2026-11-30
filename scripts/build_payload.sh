@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-AAR=$(find payload/build/outputs/aar -name 'payload-release.aar' | head -1)
+AAR=$(find src/payload/build/outputs/aar -name 'payload-release.aar' | head -1)
 [ -n "$AAR" ] || { echo "payload AAR not found" >&2; exit 1; }
 
 rm -rf build/classes

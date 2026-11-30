@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "WeLatch"
 include(":payload")
+project(":payload").projectDir = file("src/payload")
