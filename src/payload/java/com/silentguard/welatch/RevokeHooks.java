@@ -45,7 +45,7 @@ final class RevokeHooks {
                             if (!Config.enabled()) return;
                             String talker = (String) param.args[0];
                             long serverId = (Long) param.args[1];
-                            RecallStore.add(talker, serverId);
+                            RecallNotifier.onBlocked();
                             Status.blocked();
                             // Skip WeChat's revoke body: the original message row stays intact.
                             param.setResult(null);
@@ -94,7 +94,7 @@ final class RevokeHooks {
                             } catch (Throwable t) {
                                 return; // keep WeChat's original path if callback completion fails
                             }
-                            RecallStore.add(ref.talker, ref.serverId);
+                            RecallNotifier.onBlocked();
                             Status.blocked();
                             param.setResult(null);
                         }

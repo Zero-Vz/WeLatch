@@ -28,6 +28,9 @@ public final class HookEntry implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Object app = param.thisObject;
                     if (app == null) return;
+                    if (app instanceof android.content.Context) {
+                        RecallNotifier.init((android.content.Context) app);
+                    }
                     install(app.getClass().getClassLoader());
                 }
             });

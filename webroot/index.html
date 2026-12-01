@@ -32,20 +32,20 @@
       </section>
 
       <section class="card">
-        <h2>防撤回显示样式</h2>
-        <p class="desc">被拦截的消息在本机如何标记。切换后需重新进入会话生效。</p>
+        <h2>拦截提示样式</h2>
+        <p class="desc">拦截成功后如何在设备上提示。为降低风险，不修改微信界面渲染，仅用应用内提示。仅所选样式会启用，其余不加载。</p>
         <div class="style-options" id="style-options">
           <label class="style-option">
             <input type="radio" name="recall-style" value="dim" />
-            <span><strong>仅半透明</strong><small>消息内容变淡，不加角标</small></span>
+            <span><strong>静默</strong><small>只拦截，不做任何界面提示</small></span>
           </label>
           <label class="style-option">
             <input type="radio" name="recall-style" value="icon" />
-            <span><strong>图标角标</strong><small>半透明并显示撤回图标</small></span>
+            <span><strong>图标提示</strong><small>拦截时弹出 ⛔ 图标提示</small></span>
           </label>
           <label class="style-option">
             <input type="radio" name="recall-style" value="text" />
-            <span><strong>文本角标</strong><small>半透明并显示「已撤回」文字</small></span>
+            <span><strong>文本提示</strong><small>拦截时弹出文字说明</small></span>
           </label>
         </div>
       </section>
