@@ -48,7 +48,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.4";
+constexpr const char *BUILD_TAG = "0.3.5";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -104,18 +104,36 @@ bool jstring_equals(JNIEnv *env, jstring value, const char *expected) {
     return eq;
 }
 
+// ── Runtime resolution of the LSPlant engine ─────────────────────────────────
+// liblsplant.so is intentionally NOT a link-time dependency: Zygisk can load this module
+// from a path where DT_NEEDED entries fail to resolve, and such a failure is silent.
+using LsplantInitFn = bool (*)(JNIEnv *, const lsplant::InitInfo &);
+using LsplantHookFn = jobject (*)(JNIEnv *, jobject, jobject, jobject);
+using LsplantDeoptFn = bool (*)(JNIEnv *, jobject);
+
+// Mangled names from lsplant::v2 (inline namespace) as exported by liblsplant.so.
+#define SYM_LSPLANT_INIT "_ZN7lsplant2v24InitEP7_JNIEnvRKNS0_8InitInfoE"
+#define SYM_LSPLANT_HOOK "_ZN7lsplant2v24HookEP7_JNIEnvP8_jobjectS4_S4_"
+#define SYM_LSPLANT_DEOPT "_ZN7lsplant2v210DeoptimizeEP7_JNIEnvP8_jobject"
+
+LsplantInitFn g_lsplant_init = nullptr;
+LsplantHookFn g_lsplant_hook = nullptr;
+LsplantDeoptFn g_lsplant_deopt = nullptr;
+
 // ── JNI methods exposed to HookBridge ────────────────────────────────────────
 
 // static Method nativeHook(Executable target, Object hooker, Method callback)
 static jobject jni_hook(JNIEnv *env, jclass, jobject target, jobject hooker, jobject callback) {
-    jobject backup = lsplant::Hook(env, target, hooker, callback);
+    if (!g_lsplant_hook) return nullptr;
+    jobject backup = g_lsplant_hook(env, target, hooker, callback);
     if (!env->ExceptionCheck() && backup) return env->NewLocalRef(backup);
     return nullptr;
 }
 
 // static boolean nativeDeoptimize(Executable target)
 static jboolean jni_deoptimize(JNIEnv *env, jclass, jobject target) {
-    return lsplant::Deoptimize(env, target) ? JNI_TRUE : JNI_FALSE;
+    if (!g_lsplant_deopt) return JNI_FALSE;
+    return g_lsplant_deopt(env, target) ? JNI_TRUE : JNI_FALSE;
 }
 
 static bool register_bridge_natives(JNIEnv *env, jobject class_loader) {
@@ -166,7 +184,11 @@ bool init_lsplant(JNIEnv *env) {
             return welatch::ArtSymbol::instance().resolve(name, true);
         },
     };
-    bool ok = lsplant::Init(env, info);
+    if (!g_lsplant_init) {
+        diag("init_lsplant: FAILED - engine symbols not resolved");
+        return false;
+    }
+    bool ok = g_lsplant_init(env, info);
     diag("init_lsplant: %s", ok ? "OK" : "FAILED");
     return ok;
 }
@@ -175,44 +197,46 @@ void load_payload(JNIEnv *env) {
     diag("load_payload: start");
     mkdir(APP_RUNTIME, 0700);
 
-    // liblsplant.so is a link-time dependency of this module, so the linker already mapped
-    // it (via $ORIGIN) when Zygisk loaded us. Only fall back to System.load when that did
-    // not happen, otherwise we would end up with two copies of the engine.
-    void *already = dlopen("liblsplant.so", RTLD_NOW | RTLD_NOLOAD);
-    if (already) {
-        diag("load_payload: liblsplant.so already mapped by linker");
+    // liblsplant.so is intentionally not a link-time dependency, so open it ourselves.
+    // Prefer the app-private copy: SELinux usually blocks /data/adb for untrusted_app.
+    void *handle = dlopen("liblsplant.so", RTLD_NOW | RTLD_NOLOAD);
+    if (handle) {
+        diag("load_payload: liblsplant.so already mapped");
     } else {
-        const char *lib_path_str = nullptr;
         struct stat st;
         for (const char *candidate : LSPLANT_CANDIDATES) {
             if (stat(candidate, &st) != 0) {
                 diag("load_payload: probe %s -> errno=%d", candidate, errno);
                 continue;
             }
-            // The Android linker rejects owner-writable shared objects.
+            // The Android linker refuses writable shared objects.
             if (chmod(candidate, 0500) != 0) {
-                diag("load_payload: chmod %s failed errno=%d", candidate, errno);
+                diag("load_payload: chmod %s errno=%d", candidate, errno);
             }
-            diag("load_payload: using %s (size=%ld)", candidate, (long)st.st_size);
-            lib_path_str = candidate;
-            break;
+            void *probe = dlopen(candidate, RTLD_NOW | RTLD_LOCAL);
+            if (probe) {
+                handle = probe;
+                diag("load_payload: dlopen %s OK (size=%ld)", candidate, (long)st.st_size);
+                break;
+            }
+            diag("load_payload: dlopen %s FAIL %s", candidate, dlerror());
         }
-        if (!lib_path_str) {
-            diag("load_payload: FAIL - liblsplant.so not reachable from app context");
+        if (!handle) {
+            diag("load_payload: FAIL - no loadable liblsplant.so");
             return;
         }
-        jclass system_cls = env->FindClass("java/lang/System");
-        jmethodID load_lib = env->GetStaticMethodID(system_cls, "load", "(Ljava/lang/String;)V");
-        jstring lib_path = env->NewStringUTF(lib_path_str);
-        env->CallStaticVoidMethod(system_cls, load_lib, lib_path);
-        if (env->ExceptionCheck()) {
-            env->ExceptionDescribe();
-            env->ExceptionClear();
-            diag("load_payload: FAIL - System.load(%s)", lib_path_str);
-            return;
-        }
-        diag("load_payload: liblsplant.so loaded via System.load");
     }
+
+    g_lsplant_init = reinterpret_cast<LsplantInitFn>(dlsym(handle, SYM_LSPLANT_INIT));
+    g_lsplant_hook = reinterpret_cast<LsplantHookFn>(dlsym(handle, SYM_LSPLANT_HOOK));
+    g_lsplant_deopt = reinterpret_cast<LsplantDeoptFn>(dlsym(handle, SYM_LSPLANT_DEOPT));
+    diag("load_payload: lsplant symbols init=%d hook=%d deopt=%d",
+         g_lsplant_init != nullptr, g_lsplant_hook != nullptr, g_lsplant_deopt != nullptr);
+    if (!g_lsplant_init || !g_lsplant_hook) {
+        diag("load_payload: FAIL - lsplant symbol lookup failed");
+        return;
+    }
+
 
     if (!init_lsplant(env)) return;
 

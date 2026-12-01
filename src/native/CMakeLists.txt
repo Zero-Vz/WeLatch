@@ -29,15 +29,14 @@ add_library(lsplant SHARED IMPORTED)
 set_target_properties(lsplant PROPERTIES
     IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/lsplant/liblsplant.so)
 
+# LSPlant is resolved at runtime with dlopen/dlsym. Linking against it would emit a
+# DT_NEEDED entry, and Zygisk may load this module from a location where the dependency
+# cannot be resolved - which fails silently and skips the whole module.
 find_library(LOG_LIB log)
+find_library(DL_LIB dl)
 
 target_link_libraries(welatch_zygisk
     ${LOG_LIB}
+    ${DL_LIB}
     dobby
-    lsplant
 )
-
-# liblsplant.so becomes a DT_NEEDED entry, so the dynamic linker must resolve it the moment
-# Zygisk dlopens our module inside zygote. $ORIGIN makes it look next to arm64-v8a.so,
-# which is where customize.sh places the copy.
-target_link_options(welatch_zygisk PRIVATE "-Wl,-rpath,\$ORIGIN")

@@ -65,7 +65,24 @@ case "$1" in
     if [ -f /data/adb/modules/welatch/remove ]; then echo "PENDING REMOVE (remove flag present)"; fi
     if [ -d /data/adb/modules_update/welatch ]; then echo "STAGED IN modules_update - reboot required"; fi
     echo "installed: $(grep -E '^version=' /data/adb/modules/welatch/module.prop 2>/dev/null)"
-    ls -ld /data/adb/welatch 2>/dev/null
+    # A loader changed after the last boot is not active yet: Zygisk maps module .so once.
+    SO_MTIME=$(stat -c '%Y' /data/adb/modules/welatch/zygisk/arm64-v8a.so 2>/dev/null)
+    UP_SEC=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
+    NOW=$(date +%s 2>/dev/null)
+    if [ -n "$SO_MTIME" ] && [ -n "$UP_SEC" ] && [ -n "$NOW" ]; then
+      BOOTED=$((NOW - UP_SEC))
+      if [ "$SO_MTIME" -gt "$BOOTED" ]; then
+        echo "REBOOT REQUIRED: loader .so is newer than the current boot"
+      else
+        echo "loader .so is older than the current boot (active)"
+      fi
+    fi
+    echo "=== host process ==="
+    if pidof "$TARGET" >/dev/null 2>&1; then
+      echo "running pids: $(pidof "$TARGET")"
+    else
+      echo "(WeChat not running - start it, then refresh to see loader output)"
+    fi
     echo "=== loader.log (zygote stage) ==="
     cat "$STATE/loader.log" 2>/dev/null || echo "(empty - Zygisk never loaded the module)"
     echo "=== native diag.log ==="
