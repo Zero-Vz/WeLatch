@@ -37,17 +37,25 @@ jobs:
       - name: Fetch native hook dependencies (Dobby + LSPlant)
         run: |
           mkdir -p src/native/dobby src/native/lsplant
-          # Dobby prebuilt static lib + header
-          curl -fsSL -L https://github.com/LSPosed/Dobby/releases/download/latest/dobby-android-all.tar.gz -o /tmp/dobby.tar.gz
-          mkdir -p /tmp/dobby && tar xzf /tmp/dobby.tar.gz -C /tmp/dobby
-          cp /tmp/dobby/build/android/dobby.h src/native/dobby/
-          cp /tmp/dobby/build/android/arm64-v8a/libdobby.a src/native/dobby/
           # LSPlant standalone AAR: header + arm64 shared lib
           curl -fsSL -L https://repo1.maven.org/maven2/org/lsposed/lsplant/lsplant-standalone/6.4/lsplant-standalone-6.4.aar -o /tmp/lsplant.aar
           mkdir -p /tmp/lsplant && cd /tmp/lsplant && unzip -o -q /tmp/lsplant.aar
           cd "$GITHUB_WORKSPACE"
           cp /tmp/lsplant/prefab/modules/lsplant/include/lsplant.hpp src/native/lsplant/
           cp /tmp/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so src/native/lsplant/
+          # Dobby must be compiled with -fPIC to link into our shared library.
+          git clone --depth 1 --recursive https://github.com/LSPosed/Dobby.git /tmp/dobby-src
+          cmake -S /tmp/dobby-src -B /tmp/dobby-build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-27 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DDOBBY_GENERATE_SHARED=OFF -DBUILD_EXAMPLE=OFF -DBUILD_TEST=OFF
+          cmake --build /tmp/dobby-build --parallel 2
+          cp /tmp/dobby-src/include/dobby.h src/native/dobby/
+          STATIC_LIB=$(find /tmp/dobby-build -name 'libdobby.a' | head -1)
+          [ -n "$STATIC_LIB" ] || { echo "libdobby.a not built" >&2; exit 1; }
+          cp "$STATIC_LIB" src/native/dobby/libdobby.a
           ls -lh src/native/dobby src/native/lsplant
 
       - name: Build payload library
