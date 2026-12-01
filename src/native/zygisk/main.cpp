@@ -90,7 +90,23 @@ bool is_target(JNIEnv *env, const zygisk::AppSpecializeArgs *args) {
 
 void throw_if_exception(JNIEnv *env, const char *where) {
     if (!env->ExceptionCheck()) return;
-    LOGE("%s threw an exception:", where);
+    jthrowable exc = env->ExceptionOccurred();
+    env->ExceptionClear();
+    if (exc != nullptr) {
+        jclass str_class = env->FindClass("java/lang/String");
+        jmethodID value_of = env->GetStaticMethodID(
+                str_class, "valueOf", "(Ljava/lang/Object;)Ljava/lang/String;");
+        jobject str_obj = env->CallStaticObjectMethod(str_class, value_of, exc);
+        if (str_obj != nullptr) {
+            const char *text = env->GetStringUTFChars((jstring) str_obj, nullptr);
+            if (text != nullptr) {
+                diag("%s exception: %s", where, text);
+                env->ReleaseStringUTFChars((jstring) str_obj, text);
+            }
+        }
+        env->DeleteLocalRef(exc);
+    }
+    LOGE("%s threw an exception", where);
     env->ExceptionDescribe();
     env->ExceptionClear();
 }
@@ -114,6 +130,7 @@ void load_payload(JNIEnv *env) {
     if (env->ExceptionCheck()) {
         diag("load_payload: FAIL - System.load(libpine.so) threw");
         throw_if_exception(env, "System.load");
+        diag("load_payload: Pine ABI may be unsupported on this Android version");
         return;
     }
     diag("load_payload: libpine.so loaded OK");

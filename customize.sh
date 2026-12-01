@@ -50,7 +50,9 @@ if [ -d "$APP_DIR" ]; then
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
   chmod -R 0700 "$RUNTIME" 2>/dev/null
-  chmod 0600 "$RUNTIME/payload/antirecall.dex" "$RUNTIME/native/libpine.so" 2>/dev/null
+  chmod 0600 "$RUNTIME/payload/antirecall.dex" 2>/dev/null
+  # Native libraries need the execute bit for dlopen on some ROMs.
+  chmod 0700 "$RUNTIME/native/libpine.so" 2>/dev/null
   ui_print "- Runtime payload copied into $RUNTIME"
 else
   ui_print "! $TARGET_PKG is not installed; payload will be copied on next install"
