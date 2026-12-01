@@ -53,6 +53,9 @@ if [ -d "$APP_DIR" ]; then
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
   cp -f "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
   cp -f "$STATE/config" "$RUNTIME/config"
+  # Drop leftovers from the retired Pine engine so diagnostics stay unambiguous.
+  rm -f "$RUNTIME/native/libpine.so" 2>/dev/null
+  rm -f "$RUNTIME/diag.log" 2>/dev/null
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
   chmod -R 0700 "$RUNTIME" 2>/dev/null
   ui_print "- Runtime payload copied into $RUNTIME"

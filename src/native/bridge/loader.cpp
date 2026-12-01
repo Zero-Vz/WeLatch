@@ -39,9 +39,16 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
+constexpr const char *BUILD_TAG = "0.3.1";
+constexpr const char *ENGINE = "LSPlant+Dobby";
+
 void diag_reset() {
     FILE *f = fopen(DIAG_PATH, "w");
-    if (f) { fprintf(f, "WeLatch LSPlant loader\n"); fclose(f); }
+    if (f) {
+        fprintf(f, "WeLatch native loader diagnostic\n");
+        fprintf(f, "build=%s engine=%s\n", BUILD_TAG, ENGINE);
+        fclose(f);
+    }
     chmod(DIAG_PATH, 0666);
 }
 
