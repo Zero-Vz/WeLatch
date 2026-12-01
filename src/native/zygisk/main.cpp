@@ -123,6 +123,14 @@ void load_payload(JNIEnv *env) {
     }
     diag("load_payload: DEX read OK (%d bytes)", (int) bytes.size());
 
+    // Android 10+ refuses to dlopen a writable file. The installer sets 0500, but on some ROMs
+    // an app-private file copied by root stays owner-writable, so enforce read+execute here too.
+    ::chmod(PINE_PATH, 0500);
+    struct stat st;
+    if (::stat(PINE_PATH, &st) == 0) {
+        diag("load_payload: libpine.so mode=%o", (unsigned) (st.st_mode & 0777));
+    }
+
     jclass system_class = env->FindClass("java/lang/System");
     jmethodID load_lib = env->GetStaticMethodID(system_class, "load", "(Ljava/lang/String;)V");
     jstring pine_path = env->NewStringUTF(PINE_PATH);

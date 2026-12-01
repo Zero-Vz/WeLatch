@@ -44,15 +44,22 @@ APP_DIR="/data/data/$TARGET_PKG"
 if [ -d "$APP_DIR" ]; then
   RUNTIME="$APP_DIR/files/welatch"
   mkdir -p "$RUNTIME/payload" "$RUNTIME/native"
-  cp "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
-  cp "$MODPATH/libpine.so" "$RUNTIME/native/libpine.so"
-  cp "$STATE/config" "$RUNTIME/config"
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
+
+  # Android 10+ refuses System.load() on a writable file ("Attempt to load writable file").
+  # Make the destination writable before copying, then lock it to read+execute only (0500).
+  chmod 0700 "$RUNTIME/native" 2>/dev/null
+  chmod 0600 "$RUNTIME/native/libpine.so" 2>/dev/null || true
+  cp -f "$MODPATH/libpine.so" "$RUNTIME/native/libpine.so"
+  [ -n "$OWNER" ] && chown "$OWNER" "$RUNTIME/native/libpine.so" 2>/dev/null
+  chmod 0500 "$RUNTIME/native/libpine.so" 2>/dev/null
+
+  cp -f "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
+  cp -f "$STATE/config" "$RUNTIME/config"
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
-  chmod -R 0700 "$RUNTIME" 2>/dev/null
-  chmod 0600 "$RUNTIME/payload/antirecall.dex" 2>/dev/null
-  # Native libraries need the execute bit for dlopen on some ROMs.
-  chmod 0700 "$RUNTIME/native/libpine.so" 2>/dev/null
+  chmod -R 0700 "$RUNTIME/payload" "$RUNTIME/config" 2>/dev/null
+  chmod 0700 "$RUNTIME" 2>/dev/null
+  chmod 0500 "$RUNTIME/native/libpine.so" 2>/dev/null
   ui_print "- Runtime payload copied into $RUNTIME"
 else
   ui_print "! $TARGET_PKG is not installed; payload will be copied on next install"
