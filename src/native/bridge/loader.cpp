@@ -4,6 +4,7 @@
 
 #include <cerrno>
 #include <cstdarg>
+#include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -47,7 +48,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.3";
+constexpr const char *BUILD_TAG = "0.3.4";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -174,37 +175,44 @@ void load_payload(JNIEnv *env) {
     diag("load_payload: start");
     mkdir(APP_RUNTIME, 0700);
 
-    // Resolve liblsplant.so from the first reachable candidate and force it to a
-    // non-writable mode: Android refuses to load writable shared objects.
-    const char *lib_path_str = nullptr;
-    struct stat st;
-    for (const char *candidate : LSPLANT_CANDIDATES) {
-        if (stat(candidate, &st) != 0) {
-            diag("load_payload: probe %s -> errno=%d", candidate, errno);
-            continue;
+    // liblsplant.so is a link-time dependency of this module, so the linker already mapped
+    // it (via $ORIGIN) when Zygisk loaded us. Only fall back to System.load when that did
+    // not happen, otherwise we would end up with two copies of the engine.
+    void *already = dlopen("liblsplant.so", RTLD_NOW | RTLD_NOLOAD);
+    if (already) {
+        diag("load_payload: liblsplant.so already mapped by linker");
+    } else {
+        const char *lib_path_str = nullptr;
+        struct stat st;
+        for (const char *candidate : LSPLANT_CANDIDATES) {
+            if (stat(candidate, &st) != 0) {
+                diag("load_payload: probe %s -> errno=%d", candidate, errno);
+                continue;
+            }
+            // The Android linker rejects owner-writable shared objects.
+            if (chmod(candidate, 0500) != 0) {
+                diag("load_payload: chmod %s failed errno=%d", candidate, errno);
+            }
+            diag("load_payload: using %s (size=%ld)", candidate, (long)st.st_size);
+            lib_path_str = candidate;
+            break;
         }
-        if (chmod(candidate, 0500) != 0) {
-            diag("load_payload: chmod %s failed errno=%d", candidate, errno);
+        if (!lib_path_str) {
+            diag("load_payload: FAIL - liblsplant.so not reachable from app context");
+            return;
         }
-        diag("load_payload: using %s (size=%ld)", candidate, (long)st.st_size);
-        lib_path_str = candidate;
-        break;
+        jclass system_cls = env->FindClass("java/lang/System");
+        jmethodID load_lib = env->GetStaticMethodID(system_cls, "load", "(Ljava/lang/String;)V");
+        jstring lib_path = env->NewStringUTF(lib_path_str);
+        env->CallStaticVoidMethod(system_cls, load_lib, lib_path);
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            diag("load_payload: FAIL - System.load(%s)", lib_path_str);
+            return;
+        }
+        diag("load_payload: liblsplant.so loaded via System.load");
     }
-    if (!lib_path_str) {
-        diag("load_payload: FAIL - liblsplant.so not reachable from app context");
-        return;
-    }
-    jclass system_cls = env->FindClass("java/lang/System");
-    jmethodID load_lib = env->GetStaticMethodID(system_cls, "load", "(Ljava/lang/String;)V");
-    jstring lib_path = env->NewStringUTF(lib_path_str);
-    env->CallStaticVoidMethod(system_cls, load_lib, lib_path);
-    if (env->ExceptionCheck()) {
-        env->ExceptionDescribe();
-        env->ExceptionClear();
-        diag("load_payload: FAIL - System.load(%s)", lib_path_str);
-        return;
-    }
-    diag("load_payload: liblsplant.so loaded");
 
     if (!init_lsplant(env)) return;
 

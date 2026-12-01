@@ -36,3 +36,8 @@ target_link_libraries(welatch_zygisk
     dobby
     lsplant
 )
+
+# liblsplant.so becomes a DT_NEEDED entry, so the dynamic linker must resolve it the moment
+# Zygisk dlopens our module inside zygote. $ORIGIN makes it look next to arm64-v8a.so,
+# which is where customize.sh places the copy.
+target_link_options(welatch_zygisk PRIVATE "-Wl,-rpath,\$ORIGIN")

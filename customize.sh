@@ -37,6 +37,10 @@ fi
 
 set_perm_recursive "$MODPATH/zygisk" 0 0 0755 0644
 set_perm_recursive "$MODPATH/native" 0 0 0755 0644
+# The loader links against liblsplant.so, so the dynamic linker needs it beside the module
+# library ($ORIGIN rpath). Keep the native/ copy for the app-side System.load fallback.
+cp -f "$MODPATH/native/liblsplant.so" "$MODPATH/zygisk/liblsplant.so"
+set_perm "$MODPATH/zygisk/liblsplant.so" 0 0 0644
 set_perm "$MODPATH/payload/antirecall.dex" 0 0 0644
 set_perm "$MODPATH/module.prop" 0 0 0644
 for f in config.sh action.sh uninstall.sh; do
