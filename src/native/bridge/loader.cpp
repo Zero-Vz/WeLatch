@@ -47,8 +47,27 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.2";
+constexpr const char *BUILD_TAG = "0.3.3";
 constexpr const char *ENGINE = "LSPlant+Dobby";
+
+// Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
+// so this is the only channel that proves the module was picked up by Zygisk at all.
+constexpr const char *ROOT_LOG = "/data/adb/welatch/loader.log";
+
+void root_log(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    LOGI("root: %s", buf);
+    FILE *f = fopen(ROOT_LOG, "a");
+    if (f) {
+        fprintf(f, "%s\n", buf);
+        fclose(f);
+        chmod(ROOT_LOG, 0666);
+    }
+}
 
 void diag_reset() {
     FILE *f = fopen(DIAG_PATH, "w");
@@ -239,14 +258,26 @@ void load_payload(JNIEnv *env) {
 
 class WeLatchModule : public zygisk::ModuleBase {
 public:
-    void onLoad(zygisk::Api *api, JNIEnv *env) override { api_ = api; env_ = env; }
+    void onLoad(zygisk::Api *api, JNIEnv *env) override {
+        api_ = api;
+        env_ = env;
+        root_log("[%s] onLoad: module .so loaded (flags=%u)", BUILD_TAG, (unsigned)api->getFlags());
+    }
 
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
-        if (!is_target(args)) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+        const char *dir = args->app_data_dir ? env_->GetStringUTFChars(args->app_data_dir, nullptr) : nullptr;
+        bool match = dir && strcmp(dir, TARGET_DATA_DIR) == 0;
+        root_log("[%s] preAppSpecialize: dir=%s match=%d", BUILD_TAG, dir ? dir : "(null)", (int)match);
+        if (dir) env_->ReleaseStringUTFChars(args->app_data_dir, dir);
+        if (!match) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
     }
 
     void postAppSpecialize(const zygisk::AppSpecializeArgs *args) override {
-        if (!is_target(args)) return;
+        root_log("[%s] postAppSpecialize: reached uid=%d", BUILD_TAG, (int)args->uid);
+        if (!is_target(args)) {
+            root_log("[%s] postAppSpecialize: not target, skip", BUILD_TAG);
+            return;
+        }
         diag_reset();
         diag("postAppSpecialize: target matched uid=%d", (int)args->uid);
         load_payload(env_);

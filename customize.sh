@@ -17,6 +17,9 @@ done
 
 STATE=/data/adb/welatch
 mkdir -p "$STATE"
+chmod 0771 "$STATE" 2>/dev/null
+# Fresh loader breadcrumb so stale logs can never be mistaken for a current run.
+rm -f "$STATE/loader.log" 2>/dev/null
 if [ ! -f "$STATE/config" ]; then
   printf 'target=com.tencent.mm\nanti_recall=1\nrecall_style=dim\n' > "$STATE/config"
 fi

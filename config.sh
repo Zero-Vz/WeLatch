@@ -60,12 +60,20 @@ case "$1" in
     ;;
   diag)
     TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    echo "=== module state ==="
+    if [ -f /data/adb/modules/welatch/disable ]; then echo "DISABLED (disable flag present)"; fi
+    if [ -f /data/adb/modules/welatch/remove ]; then echo "PENDING REMOVE (remove flag present)"; fi
+    if [ -d /data/adb/modules_update/welatch ]; then echo "STAGED IN modules_update - reboot required"; fi
+    echo "installed: $(grep -E '^version=' /data/adb/modules/welatch/module.prop 2>/dev/null)"
+    ls -ld /data/adb/welatch 2>/dev/null
+    echo "=== loader.log (zygote stage) ==="
+    cat "$STATE/loader.log" 2>/dev/null || echo "(empty - Zygisk never loaded the module)"
     echo "=== native diag.log ==="
-    cat "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null || echo "(no native diag - Zygisk loader did not run)"
+    cat "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null || echo "(no native diag - loader never reached postAppSpecialize)"
     echo "=== app status.json ==="
     cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no app status - payload did not execute)"
     echo "=== logcat WeLatch ==="
-    logcat -d -t 120 -s WeLatch 2>/dev/null || echo "(logcat unavailable)"
+    logcat -d -s WeLatch 2>/dev/null | tail -60 || echo "(logcat unavailable)"
     echo "=== config ==="
     cat "$STATE/config"
     echo "=== files ==="
