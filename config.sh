@@ -65,6 +65,7 @@ case "$1" in
     if [ -f /data/adb/modules/welatch/remove ]; then echo "PENDING REMOVE (remove flag present)"; fi
     if [ -d /data/adb/modules_update/welatch ]; then echo "STAGED IN modules_update - reboot required"; fi
     echo "installed: $(grep -E '^version=' /data/adb/modules/welatch/module.prop 2>/dev/null)"
+    echo "sdk: $(getprop ro.build.version.sdk) abi: $(getprop ro.product.cpu.abi)"
     # A loader changed after the last boot is not active yet: Zygisk maps module .so once.
     SO_MTIME=$(stat -c '%Y' /data/adb/modules/welatch/zygisk/arm64-v8a.so 2>/dev/null)
     UP_SEC=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
@@ -91,6 +92,8 @@ case "$1" in
     cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no app status - payload did not execute)"
     echo "=== logcat WeLatch ==="
     logcat -d -s WeLatch 2>/dev/null | tail -60 || echo "(logcat unavailable)"
+    echo "=== logcat LSPlant ==="
+    logcat -d -s LSPlant 2>/dev/null | tail -40 || echo "(logcat unavailable)"
     echo "=== config ==="
     cat "$STATE/config"
     echo "=== files ==="

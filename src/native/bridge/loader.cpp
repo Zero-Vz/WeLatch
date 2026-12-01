@@ -24,6 +24,7 @@ namespace {
 
 constexpr const char *TARGET_PACKAGE = "com.tencent.mm";
 constexpr const char *TARGET_DATA_DIR = "/data/data/com.tencent.mm";
+constexpr const char *TARGET_DATA_DIR_USER = "/data/user/0/com.tencent.mm";
 constexpr const char *APP_RUNTIME = "/data/data/com.tencent.mm/files/welatch";
 constexpr const char *DEX_PATH = "/data/data/com.tencent.mm/files/welatch/payload/antirecall.dex";
 // The loader runs inside the host app (SELinux untrusted_app), which usually cannot read
@@ -48,7 +49,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.5";
+constexpr const char *BUILD_TAG = "0.3.6";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -164,6 +165,31 @@ static bool register_bridge_natives(JNIEnv *env, jobject class_loader) {
     return true;
 }
 
+// LSPlant asks for ART internals by name; every miss is fatal for Init. Record the first
+// few so a failure names the exact symbols this ROM does not expose.
+int g_res_ok = 0;
+int g_res_miss = 0;
+char g_miss_names[8][128];
+int g_miss_logged = 0;
+
+void record_resolution(std::string_view name, bool ok, bool prefix_call) {
+    if (ok) {
+        g_res_ok++;
+        return;
+    }
+    g_res_miss++;
+    if (g_miss_logged >= 8) return;
+    int n = (int)name.size();
+    if (n > 120) n = 120;
+    memcpy(g_miss_names[g_miss_logged], name.data(), (size_t)n);
+    g_miss_names[g_miss_logged][n] = '\0';
+    char line[192];
+    snprintf(line, sizeof(line), "init_lsplant: unresolved%s %s", prefix_call ? "(prefix)" : "",
+             g_miss_names[g_miss_logged]);
+    diag("%s", line);
+    g_miss_logged++;
+}
+
 bool init_lsplant(JNIEnv *env) {
     if (!welatch::ArtSymbol::instance().init()) {
         diag("init_lsplant: ART symbol resolution failed");
@@ -178,10 +204,14 @@ bool init_lsplant(JNIEnv *env) {
         },
         .inline_unhooker = [](void *func) -> bool { return DobbyDestroy(func) == 0; },
         .art_symbol_resolver = [](std::string_view name) -> void * {
-            return welatch::ArtSymbol::instance().resolve(name, false);
+            void *p = welatch::ArtSymbol::instance().resolve(name, false);
+            record_resolution(name, p != nullptr, false);
+            return p;
         },
         .art_symbol_prefix_resolver = [](std::string_view name) -> void * {
-            return welatch::ArtSymbol::instance().resolve(name, true);
+            void *p = welatch::ArtSymbol::instance().resolve(name, true);
+            record_resolution(name, p != nullptr, true);
+            return p;
         },
     };
     if (!g_lsplant_init) {
@@ -189,7 +219,7 @@ bool init_lsplant(JNIEnv *env) {
         return false;
     }
     bool ok = g_lsplant_init(env, info);
-    diag("init_lsplant: %s", ok ? "OK" : "FAILED");
+    diag("init_lsplant: %s (resolved=%d unresolved=%d)", ok ? "OK" : "FAILED", g_res_ok, g_res_miss);
     return ok;
 }
 
@@ -298,10 +328,10 @@ public:
 
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
         const char *dir = args->app_data_dir ? env_->GetStringUTFChars(args->app_data_dir, nullptr) : nullptr;
-        bool match = dir && strcmp(dir, TARGET_DATA_DIR) == 0;
-        root_log("[%s] preAppSpecialize: dir=%s match=%d", BUILD_TAG, dir ? dir : "(null)", (int)match);
+        root_log("[%s] preAppSpecialize: dir=%s", BUILD_TAG, dir ? dir : "(null)");
         if (dir) env_->ReleaseStringUTFChars(args->app_data_dir, dir);
-        if (!match) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+        // Never dlclose our own library: the JNI natives live in it and are used later.
+        if (!is_target(args)) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
     }
 
     void postAppSpecialize(const zygisk::AppSpecializeArgs *args) override {
@@ -317,10 +347,13 @@ public:
 
 private:
     bool is_target(const zygisk::AppSpecializeArgs *args) {
+        // app_data_dir is reported as /data/user/0/<pkg> on modern Android, while
+        // /data/data/<pkg> is only a legacy symlink, so accept both spellings.
         if (args->app_data_dir) {
             const char *dir = env_->GetStringUTFChars(args->app_data_dir, nullptr);
             if (dir) {
-                bool m = strcmp(dir, TARGET_DATA_DIR) == 0;
+                bool m = strcmp(dir, TARGET_DATA_DIR) == 0 ||
+                         strcmp(dir, TARGET_DATA_DIR_USER) == 0;
                 env_->ReleaseStringUTFChars(args->app_data_dir, dir);
                 if (m) return true;
             }
