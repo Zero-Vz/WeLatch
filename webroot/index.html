@@ -32,6 +32,25 @@
       </section>
 
       <section class="card">
+        <h2>防撤回显示样式</h2>
+        <p class="desc">被拦截的消息在本机如何标记。切换后需重新进入会话生效。</p>
+        <div class="style-options" id="style-options">
+          <label class="style-option">
+            <input type="radio" name="recall-style" value="dim" />
+            <span><strong>仅半透明</strong><small>消息内容变淡，不加角标</small></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="recall-style" value="icon" />
+            <span><strong>图标角标</strong><small>半透明并显示撤回图标</small></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="recall-style" value="text" />
+            <span><strong>文本角标</strong><small>半透明并显示「已撤回」文字</small></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>运行状态</h2>
         <pre id="status-output" class="status">尚未读取到 payload 状态。请先启用模块并完全重启微信。</pre>
       </section>

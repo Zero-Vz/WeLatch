@@ -18,8 +18,9 @@ done
 STATE=/data/adb/welatch
 mkdir -p "$STATE"
 if [ ! -f "$STATE/config" ]; then
-  printf 'target=com.tencent.mm\nanti_recall=1\n' > "$STATE/config"
+  printf 'target=com.tencent.mm\nanti_recall=1\nrecall_style=dim\n' > "$STATE/config"
 fi
+grep -q '^recall_style=' "$STATE/config" || printf 'recall_style=dim\n' >> "$STATE/config"
 
 TARGET_PKG=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
 [ -n "$TARGET_PKG" ] || TARGET_PKG=com.tencent.mm
@@ -45,6 +46,7 @@ if [ -d "$APP_DIR" ]; then
   mkdir -p "$RUNTIME/payload" "$RUNTIME/native"
   cp "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
   cp "$MODPATH/libpine.so" "$RUNTIME/native/libpine.so"
+  cp "$STATE/config" "$RUNTIME/config"
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
   chmod -R 0700 "$RUNTIME" 2>/dev/null

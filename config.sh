@@ -1,11 +1,23 @@
 #!/system/bin/sh
 STATE=/data/adb/welatch
 mkdir -p "$STATE"
-[ -f "$STATE/config" ] || printf 'target=com.tencent.mm\nanti_recall=1\n' > "$STATE/config"
+[ -f "$STATE/config" ] || printf 'target=com.tencent.mm\nanti_recall=1\nrecall_style=dim\n' > "$STATE/config"
+# Upgrade existing installs that predate recall_style.
+grep -q '^recall_style=' "$STATE/config" || printf 'recall_style=dim\n' >> "$STATE/config"
+
+sync_host_config() {
+  TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+  [ -n "$TARGET" ] || return 0
+  [ -d "/data/data/$TARGET" ] || return 0
+  mkdir -p "/data/data/$TARGET/files/welatch"
+  cp "$STATE/config" "/data/data/$TARGET/files/welatch/config"
+  chown -R "$(stat -c '%u:%g' "/data/data/$TARGET" 2>/dev/null || echo 0)" "/data/data/$TARGET/files/welatch" 2>/dev/null || true
+  chmod -R 0700 "/data/data/$TARGET/files/welatch" 2>/dev/null || true
+}
 
 case "$1" in
   get)
-    grep -E '^(target|anti_recall)=' "$STATE/config"
+    grep -E '^(target|anti_recall|recall_style)=' "$STATE/config"
     ;;
   set)
     case "$2" in
@@ -14,16 +26,16 @@ case "$1" in
     esac
     awk -F= -v OFS='=' -v v="$2" '$1=="anti_recall"{$2=v}1' "$STATE/config" > "$STATE/config.tmp" &&
       mv -f "$STATE/config.tmp" "$STATE/config"
-    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
-    if [ -n "$TARGET" ] && [ -d "/data/data/$TARGET" ]; then
-      mkdir -p "/data/data/$TARGET/files/welatch"
-      awk -F= -v OFS='=' -v v="$2" '$1=="anti_recall"{$2=v}1' \
-        "/data/data/$TARGET/files/welatch/config" > "/data/data/$TARGET/files/welatch/config.tmp" 2>/dev/null ||
-        printf 'target=%s\nanti_recall=%s\n' "$TARGET" "$2" > "/data/data/$TARGET/files/welatch/config.tmp"
-      mv -f "/data/data/$TARGET/files/welatch/config.tmp" "/data/data/$TARGET/files/welatch/config"
-      chown -R "$(stat -c '%u:%g' "/data/data/$TARGET" 2>/dev/null || echo 0)" "/data/data/$TARGET/files/welatch" 2>/dev/null || true
-      chmod -R 0700 "/data/data/$TARGET/files/welatch" 2>/dev/null || true
-    fi
+    sync_host_config
+    ;;
+  style)
+    case "$2" in
+      dim|icon|text) ;;
+      *) echo "usage: $0 style dim|icon|text" >&2; exit 2 ;;
+    esac
+    awk -F= -v OFS='=' -v v="$2" '$1=="recall_style"{$2=v}1' "$STATE/config" > "$STATE/config.tmp" &&
+      mv -f "$STATE/config.tmp" "$STATE/config"
+    sync_host_config
     ;;
   status)
     TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
@@ -61,7 +73,7 @@ case "$1" in
     ls -l "/data/data/$TARGET/files/welatch" 2>/dev/null
     ;;
   *)
-    echo "usage: $0 {get|set 0|1|status|target|restart|diag}" >&2
+    echo "usage: $0 {get|set 0|1|style dim|icon|text|status|target|restart|diag}" >&2
     exit 64
     ;;
 esac

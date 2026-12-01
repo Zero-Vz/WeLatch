@@ -33,6 +33,7 @@ final class Status {
                     ",\"entryHooked\":" + entryHooked +
                     ",\"selfHooked\":" + selfHooked +
                     ",\"enabled\":" + Config.enabled() +
+                    ",\"recallStyle\":\"" + Config.style() + "\"" +
                     ",\"blockedCount\":" + blocked +
                     ",\"lastBlockAt\":" + lastBlockAt +
                     ",\"updatedAt\":" + System.currentTimeMillis() +

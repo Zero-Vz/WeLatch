@@ -22,6 +22,10 @@ export function setEnabled(enabled) {
   return shell(`${CONFIG} set ${enabled ? 1 : 0}`);
 }
 
+export function setStyle(style) {
+  return shell(`${CONFIG} style ${style}`);
+}
+
 export function getStatus() {
   return shell(`${CONFIG} status`);
 }

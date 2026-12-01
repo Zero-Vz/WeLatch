@@ -4,31 +4,49 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
-/** Reads the WebUI switch from the host app's private files. */
+/** Reads the WebUI config from the host app's private files. */
 final class Config {
     private static long lastModified = -1L;
-    private static boolean cached = true;
+    private static boolean cachedEnabled = true;
+    private static String cachedStyle = "dim";
 
-    static boolean enabled() {
-        File file = new File(getDataDir(), "files/welatch/config");
-        long mtime = file.lastModified();
-        if (mtime == lastModified) return cached;
-        lastModified = mtime;
-        cached = read(file);
-        return cached;
+    private static File configFile() {
+        return new File(getDataDir(), "files/welatch/config");
     }
 
-    private static boolean read(File file) {
+    private static void refresh() {
+        File file = configFile();
+        long mtime = file.lastModified();
+        if (mtime == lastModified) return;
+        lastModified = mtime;
+        boolean enabled = true;
+        String style = "dim";
         try {
-            if (!file.isFile()) return true; // fail open: keep protection until told otherwise
-            for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
-                if (line.startsWith("anti_recall=")) {
-                    return !"0".equals(line.substring("anti_recall=".length()).trim());
+            if (file.isFile()) {
+                for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
+                    if (line.startsWith("anti_recall=")) {
+                        enabled = !"0".equals(line.substring("anti_recall=".length()).trim());
+                    } else if (line.startsWith("recall_style=")) {
+                        String v = line.substring("recall_style=".length()).trim();
+                        if (v.equals("dim") || v.equals("icon") || v.equals("text")) style = v;
+                    }
                 }
             }
         } catch (Throwable ignored) {
         }
-        return true;
+        cachedEnabled = enabled;
+        cachedStyle = style;
+    }
+
+    static boolean enabled() {
+        refresh();
+        return cachedEnabled;
+    }
+
+    /** One of: dim, icon, text. */
+    static String style() {
+        refresh();
+        return cachedStyle;
     }
 
     static String getDataDir() {

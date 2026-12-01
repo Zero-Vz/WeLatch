@@ -1,4 +1,4 @@
-import { getConfig, setEnabled, getStatus, restartHost, getDiagnostics, toast, hasShellBridge } from "./bridge.js";
+import { getConfig, setEnabled, setStyle, getStatus, restartHost, getDiagnostics, toast, hasShellBridge } from "./bridge.js";
 
 const switchEl = document.getElementById("anti-recall-switch");
 const configEl = document.getElementById("config-value");
@@ -31,7 +31,10 @@ async function refresh() {
   try {
     const cfg = parseConfig(await getConfig());
     switchEl.checked = cfg.anti_recall === "1";
-    configEl.textContent = `target=${cfg.target || "com.tencent.mm"}  anti_recall=${cfg.anti_recall || "?"}`;
+    configEl.textContent = `target=${cfg.target || "com.tencent.mm"}  anti_recall=${cfg.anti_recall || "?"}  style=${cfg.recall_style || "dim"}`;
+    const style = cfg.recall_style || "dim";
+    const styleRadio = document.querySelector(`input[name="recall-style"][value="${style}"]`);
+    if (styleRadio) styleRadio.checked = true;
     statusEl.textContent = await getStatus();
     stateEl.textContent = switchEl.checked ? "已开启" : "已关闭";
   } catch (error) {
@@ -52,6 +55,21 @@ switchEl.addEventListener("change", async () => {
     showToast(`保存失败: ${error}`);
   }
 });
+
+for (const radio of document.querySelectorAll('input[name="recall-style"]')) {
+  radio.addEventListener("change", async () => {
+    if (!radio.checked) return;
+    const value = radio.value;
+    try {
+      await setStyle(value);
+      showToast(`显示样式已设为：${radio.parentElement.querySelector("strong").textContent}`);
+      await refresh();
+    } catch (error) {
+      showToast(`保存失败: ${error}`);
+      await refresh();
+    }
+  });
+}
 
 document.getElementById("btn-refresh").addEventListener("click", refresh);
 document.getElementById("btn-restart").addEventListener("click", async () => {

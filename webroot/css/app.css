@@ -43,5 +43,12 @@ button.primary { background: var(--rg-accent); color: #fff; border-color: transp
 .footnote { margin-top: 16px; font-size: 12px; color: var(--rg-muted); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .toast.show { opacity: 1; }
+.style-options { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.style-option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--rg-border); border-radius: 10px; cursor: pointer; }
+.style-option:has(input:checked) { border-color: var(--rg-accent); background: color-mix(in srgb, var(--rg-accent) 8%, transparent); }
+.style-option input { accent-color: var(--rg-accent); }
+.style-option span { display: flex; flex-direction: column; gap: 2px; }
+.style-option strong { font-size: 14px; font-weight: 600; }
+.style-option small { font-size: 12px; color: var(--rg-muted); }
 .diag-btn { width: 100%; }
 .status.diag { margin-top: 12px; max-height: 360px; overflow: auto; font-family: ui-monospace, monospace; font-size: 11px; }
