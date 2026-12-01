@@ -1,4 +1,4 @@
-import { getConfig, setEnabled, getStatus, restartHost, toast, hasShellBridge } from "./bridge.js";
+import { getConfig, setEnabled, getStatus, restartHost, getDiagnostics, toast, hasShellBridge } from "./bridge.js";
 
 const switchEl = document.getElementById("anti-recall-switch");
 const configEl = document.getElementById("config-value");
@@ -57,9 +57,20 @@ document.getElementById("btn-refresh").addEventListener("click", refresh);
 document.getElementById("btn-restart").addEventListener("click", async () => {
   try {
     await restartHost();
-    showToast("微信已重启");
+    showToast("已发送重启命令，微信稍后重新打开");
   } catch (error) {
     showToast(`重启失败: ${error}`);
+  }
+});
+
+document.getElementById("btn-diag").addEventListener("click", async () => {
+  const out = document.getElementById("diag-output");
+  out.hidden = false;
+  out.textContent = "读取中...";
+  try {
+    out.textContent = await getDiagnostics();
+  } catch (error) {
+    out.textContent = `读取失败: ${error}`;
   }
 });
 

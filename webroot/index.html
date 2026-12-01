@@ -41,7 +41,12 @@
         <button type="button" id="btn-restart" class="primary">重启微信</button>
       </section>
 
-      <p class="footnote">切换开关立即对之后的消息生效；若 payload 尚未注入，请完全结束微信后重新打开。</p>
+      <section class="card">
+        <button type="button" id="btn-diag" class="diag-btn">查看诊断日志</button>
+        <pre id="diag-output" class="status diag" hidden></pre>
+      </section>
+
+      <p class="footnote">若运行状态一直显示 payload not loaded，请点「查看诊断日志」并重启微信后再次刷新。首次安装模块后需重启设备一次，让 Zygisk 加载新的 native 库。</p>
     </main>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="js/app.js"></script>

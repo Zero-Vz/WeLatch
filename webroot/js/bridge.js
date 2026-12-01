@@ -27,7 +27,11 @@ export function getStatus() {
 }
 
 export function restartHost() {
-  return shell(`${CONFIG} target | xargs -I{} sh -c 'am force-stop {}; am start -n {}/com.tencent.mm.ui.LauncherUI'`);
+  return shell(`${CONFIG} restart`);
+}
+
+export function getDiagnostics() {
+  return shell(`${CONFIG} diag`);
 }
 
 export { toast };

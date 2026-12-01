@@ -26,23 +26,42 @@ case "$1" in
     fi
     ;;
   status)
-    if [ -r "$STATE/status.json" ]; then
+    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    APP_STATUS="/data/data/$TARGET/files/welatch/status.json"
+    if [ -r "$APP_STATUS" ]; then
+      cat "$APP_STATUS"
+    elif [ -r "$STATE/status.json" ]; then
       cat "$STATE/status.json"
     else
-      TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
-      APP_STATUS="/data/data/$TARGET/files/welatch/status.json"
-      if [ -n "$TARGET" ] && [ -r "$APP_STATUS" ]; then
-        cat "$APP_STATUS"
-      else
-        printf '{"hooked":false,"reason":"payload not loaded yet"}\n'
-      fi
+      printf '{"hooked":false,"reason":"payload not loaded yet"}\n'
     fi
     ;;
   target)
     awk -F= '$1=="target"{print $2}' "$STATE/config"
     ;;
+  restart)
+    # Android toybox xargs has no -I, so do this in shell directly.
+    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    [ -n "$TARGET" ] || TARGET=com.tencent.mm
+    am force-stop "$TARGET"
+    am start -n "$TARGET/com.tencent.mm.ui.LauncherUI"
+    ;;
+  diag)
+    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    echo "=== native diag.log ==="
+    cat "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null || echo "(no native diag - Zygisk loader did not run)"
+    echo "=== app status.json ==="
+    cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no app status - payload did not execute)"
+    echo "=== logcat WeLatch ==="
+    logcat -d -t 120 -s WeLatch 2>/dev/null || echo "(logcat unavailable)"
+    echo "=== config ==="
+    cat "$STATE/config"
+    echo "=== files ==="
+    ls -l /data/adb/modules/welatch/payload /data/adb/modules/welatch/zygisk 2>/dev/null
+    ls -l "/data/data/$TARGET/files/welatch" 2>/dev/null
+    ;;
   *)
-    echo "usage: $0 {get|set 0|1|status|target}" >&2
+    echo "usage: $0 {get|set 0|1|status|target|restart|diag}" >&2
     exit 64
     ;;
 esac
