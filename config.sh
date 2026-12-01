@@ -69,7 +69,7 @@ case "$1" in
     echo "=== config ==="
     cat "$STATE/config"
     echo "=== files ==="
-    ls -l /data/adb/modules/welatch/payload /data/adb/modules/welatch/zygisk 2>/dev/null
+    ls -l /data/adb/modules/welatch/payload /data/adb/modules/welatch/zygisk /data/adb/modules/welatch/native 2>/dev/null
     ls -l "/data/data/$TARGET/files/welatch" 2>/dev/null
     ;;
   *)

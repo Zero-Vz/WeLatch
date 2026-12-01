@@ -34,10 +34,26 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Fetch native hook dependencies (Dobby + LSPlant)
+        run: |
+          mkdir -p src/native/dobby src/native/lsplant
+          # Dobby prebuilt static lib + header
+          curl -fsSL -L https://github.com/LSPosed/Dobby/releases/download/latest/dobby-android-all.tar.gz -o /tmp/dobby.tar.gz
+          mkdir -p /tmp/dobby && tar xzf /tmp/dobby.tar.gz -C /tmp/dobby
+          cp /tmp/dobby/build/android/dobby.h src/native/dobby/
+          cp /tmp/dobby/build/android/arm64-v8a/libdobby.a src/native/dobby/
+          # LSPlant standalone AAR: header + arm64 shared lib
+          curl -fsSL -L https://repo1.maven.org/maven2/org/lsposed/lsplant/lsplant-standalone/6.4/lsplant-standalone-6.4.aar -o /tmp/lsplant.aar
+          mkdir -p /tmp/lsplant && cd /tmp/lsplant && unzip -o -q /tmp/lsplant.aar
+          cd "$GITHUB_WORKSPACE"
+          cp /tmp/lsplant/prefab/modules/lsplant/include/lsplant.hpp src/native/lsplant/
+          cp /tmp/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so src/native/lsplant/
+          ls -lh src/native/dobby src/native/lsplant
+
       - name: Build payload library
         run: gradle :payload:assembleRelease --no-daemon
 
-      - name: Convert classes to DEX and extract Pine
+      - name: Convert classes to DEX
         run: |
           chmod +x scripts/build_payload.sh
           ./scripts/build_payload.sh
@@ -50,14 +66,15 @@ jobs:
             -DANDROID_PLATFORM=android-27 \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --parallel 2
-          mkdir -p zygisk
+          mkdir -p zygisk native
           cp build/native/libwelatch_zygisk.so zygisk/arm64-v8a.so
+          cp src/native/lsplant/liblsplant.so native/liblsplant.so
 
       - name: Package Magisk module
         run: |
           zip -r WeLatch.zip \
             module.prop customize.sh uninstall.sh action.sh config.sh \
-            payload/antirecall.dex libpine.so zygisk webroot
+            payload/antirecall.dex native/liblsplant.so zygisk webroot
 
       - uses: actions/upload-artifact@v4
         with:

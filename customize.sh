@@ -7,7 +7,7 @@ fi
 
 ui_print "- Checking WeLatch package"
 for entry in module.prop customize.sh uninstall.sh action.sh config.sh \
-             payload/antirecall.dex zygisk/arm64-v8a.so libpine.so \
+             payload/antirecall.dex zygisk/arm64-v8a.so native/liblsplant.so \
              webroot/index.html webroot/css/app.css \
              webroot/js/kernelsu.js webroot/js/bridge.js webroot/js/app.js
 do
@@ -33,37 +33,32 @@ if [ -n "$VERSION_LINE" ]; then
 fi
 
 set_perm_recursive "$MODPATH/zygisk" 0 0 0755 0644
+set_perm_recursive "$MODPATH/native" 0 0 0755 0644
 set_perm "$MODPATH/payload/antirecall.dex" 0 0 0644
-set_perm "$MODPATH/libpine.so" 0 0 0644
 set_perm "$MODPATH/module.prop" 0 0 0644
 for f in config.sh action.sh uninstall.sh; do
   set_perm "$MODPATH/$f" 0 0 0755
 done
 
+# LSPlant stays in the module's read-only directory: System.load() refuses writable files,
+# and the module mount is never writable by the host app.
+ui_print "- LSPlant native library kept at $MODPATH/native/liblsplant.so"
+
+# The DEX is copied into the host app's private dir; InMemoryDexClassLoader reads it from memory,
+# so its file permissions are not restricted by the dlopen writable-file check.
 APP_DIR="/data/data/$TARGET_PKG"
 if [ -d "$APP_DIR" ]; then
   RUNTIME="$APP_DIR/files/welatch"
-  mkdir -p "$RUNTIME/payload" "$RUNTIME/native"
+  mkdir -p "$RUNTIME/payload"
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
-
-  # Android 10+ refuses System.load() on a writable file ("Attempt to load writable file").
-  # Make the destination writable before copying, then lock it to read+execute only (0500).
-  chmod 0700 "$RUNTIME/native" 2>/dev/null
-  chmod 0600 "$RUNTIME/native/libpine.so" 2>/dev/null || true
-  cp -f "$MODPATH/libpine.so" "$RUNTIME/native/libpine.so"
-  [ -n "$OWNER" ] && chown "$OWNER" "$RUNTIME/native/libpine.so" 2>/dev/null
-  chmod 0500 "$RUNTIME/native/libpine.so" 2>/dev/null
-
   cp -f "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
   cp -f "$STATE/config" "$RUNTIME/config"
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
-  chmod -R 0700 "$RUNTIME/payload" "$RUNTIME/config" 2>/dev/null
-  chmod 0700 "$RUNTIME" 2>/dev/null
-  chmod 0500 "$RUNTIME/native/libpine.so" 2>/dev/null
+  chmod -R 0700 "$RUNTIME" 2>/dev/null
   ui_print "- Runtime payload copied into $RUNTIME"
 else
   ui_print "! $TARGET_PKG is not installed; payload will be copied on next install"
 fi
 
-ui_print "- Installed. Enable the module in your root manager, open the WebUI, confirm the switch, then fully restart WeChat."
-ui_print "- A reboot is required on first install or when the Zygisk native loader changes."
+ui_print "- Installed. Enable the module, open the WebUI, confirm the switch, then fully restart WeChat."
+ui_print "- A device reboot is required on first install (or whenever the Zygisk loader changes)."

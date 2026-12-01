@@ -1,7 +1,7 @@
 package com.silentguard.welatch;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
+import com.silentguard.welatch.bridge.HookBridge;
+import com.silentguard.welatch.bridge.Hooks;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -34,22 +34,25 @@ final class RevokeHooks {
 
     static void install(ClassLoader cl) {
         try {
-            Class<?> req = XposedHelpers.findClass(REVOKE_ENTRY_REQ_CLASS, cl);
-            XposedHelpers.findAndHookMethod(
+            Class<?> req = Hooks.findClass(REVOKE_ENTRY_REQ_CLASS, cl);
+            Hooks.findAndHookMethod(
                     REVOKE_ENTRY_CLASS, cl, REVOKE_ENTRY_METHOD,
-                    String.class, long.class, req,
-                    String.class, String.class, String.class,
-                    new XC_MethodHook() {
+                    new Class<?>[]{String.class, long.class, req,
+                            String.class, String.class, String.class},
+                    new HookBridge.Callback() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
+                        public void before(HookBridge.Param param) {
                             if (!Config.enabled()) return;
                             String talker = (String) param.args[0];
                             long serverId = (Long) param.args[1];
                             RecallNotifier.onBlocked();
                             Status.blocked();
                             // Skip WeChat's revoke body: the original message row stays intact.
-                            param.setResult(null);
+                            param.skipOriginal = true;
+                            param.result = null;
                         }
+                        @Override
+                        public void after(HookBridge.Param param) {}
                     });
             Status.markEntry(true);
         } catch (Throwable t) {
@@ -57,36 +60,39 @@ final class RevokeHooks {
         }
 
         try {
-            Class<?> msgInfo = XposedHelpers.findClass(MSG_INFO_CLASS, cl);
-            Class<?> resp = XposedHelpers.findClass(NET_SCENE_RESP_CLASS, cl);
+            Class<?> msgInfo = Hooks.findClass(MSG_INFO_CLASS, cl);
+            Class<?> resp = Hooks.findClass(NET_SCENE_RESP_CLASS, cl);
 
-            XposedHelpers.findAndHookConstructor(
-                    REVOKE_SCENE_CLASS, cl, msgInfo, String.class, String.class,
-                    new XC_MethodHook() {
+            Hooks.findAndHookConstructor(
+                    REVOKE_SCENE_CLASS, cl,
+                    new Class<?>[]{msgInfo, String.class, String.class},
+                    new HookBridge.Callback() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
+                        public void before(HookBridge.Param param) {
                             Object msg = param.args[0];
                             if (msg == null) return;
                             try {
-                                String talker = (String) RevokeHooks.call(msg, "N0");
-                                Object id = RevokeHooks.call(msg, "I0");
+                                String talker = (String) call(msg, "N0");
+                                Object id = call(msg, "I0");
                                 long serverId = id instanceof Number ? ((Number) id).longValue() : 0L;
                                 pending.put(param.thisObject, new MsgRef(talker, serverId));
                             } catch (Throwable ignored) {
                             }
                         }
+                        @Override
+                        public void after(HookBridge.Param param) {}
                     });
 
-            XposedHelpers.findAndHookMethod(
+            Hooks.findAndHookMethod(
                     REVOKE_SCENE_CLASS, cl, "onGYNetEnd",
-                    int.class, int.class, int.class, String.class, resp, byte[].class,
-                    new XC_MethodHook() {
+                    new Class<?>[]{int.class, int.class, int.class, String.class, resp, byte[].class},
+                    new HookBridge.Callback() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
+                        public void before(HookBridge.Param param) {
                             if (!Config.enabled()) return;
                             int errType = (Integer) param.args[0];
                             int errCode = (Integer) param.args[1];
-                            if (errType != 0 || errCode != 0) return; // let WeChat handle failures
+                            if (errType != 0 || errCode != 0) return;
                             MsgRef ref = pending.remove(param.thisObject);
                             if (ref == null) return;
                             try {
@@ -96,8 +102,11 @@ final class RevokeHooks {
                             }
                             RecallNotifier.onBlocked();
                             Status.blocked();
-                            param.setResult(null);
+                            param.skipOriginal = true;
+                            param.result = null;
                         }
+                        @Override
+                        public void after(HookBridge.Param param) {}
                     });
             Status.markSelf(true);
         } catch (Throwable t) {
@@ -106,17 +115,8 @@ final class RevokeHooks {
     }
 
     private static Object call(Object target, String name) throws Exception {
-        Class<?> c = target.getClass();
-        while (c != null && c != Object.class) {
-            try {
-                Method m = c.getDeclaredMethod(name);
-                m.setAccessible(true);
-                return m.invoke(target);
-            } catch (NoSuchMethodException ignored) {
-                c = c.getSuperclass();
-            }
-        }
-        throw new NoSuchMethodException(name);
+        Method m = Hooks.findMethodNoArgs(target, name);
+        return m.invoke(target);
     }
 
     /** Replicates the scene queue completion that the skipped original body performs at its end. */

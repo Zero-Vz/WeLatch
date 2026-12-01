@@ -2,44 +2,39 @@ package com.silentguard.welatch;
 
 import android.app.Application;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.silentguard.welatch.bridge.HookBridge;
 
-/** Entry point. bootstrap() is called by the Zygisk loader; handleLoadPackage() supports LSPosed. */
-public final class HookEntry implements IXposedHookLoadPackage {
-    private static final String TARGET = "com.tencent.mm";
+/**
+ * Payload entry called by the Zygisk loader after LSPlant is initialized and the HookBridge
+ * natives are registered. Hooks Application.onCreate, then installs the recall hooks once the
+ * app class loader is available.
+ */
+public final class HookEntry {
     private static volatile boolean installed = false;
-
-    @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-        if (lpparam == null || !TARGET.equals(lpparam.packageName)) return;
-        Status.markPayloadReached();
-        install(lpparam.classLoader);
-    }
 
     /** Called from native code before the app class loader exists. */
     public static void bootstrap(ClassLoader loader) {
         Status.markPayloadReached();
         try {
-            XposedHelpers.findAndHookMethod(Application.class, "onCreate", new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    Object app = param.thisObject;
-                    if (app == null) return;
-                    if (app instanceof android.content.Context) {
-                        RecallNotifier.init((android.content.Context) app);
-                    }
-                    install(app.getClass().getClassLoader());
-                }
-            });
+            HookBridge.hook(Application.class.getDeclaredMethod("onCreate"),
+                    new HookBridge.Callback() {
+                        @Override
+                        public void before(HookBridge.Param param) {
+                            Object app = param.thisObject;
+                            if (app instanceof android.content.Context) {
+                                RecallNotifier.init((android.content.Context) app);
+                            }
+                            install(app != null ? app.getClass().getClassLoader() : null);
+                        }
+                        @Override
+                        public void after(HookBridge.Param param) {}
+                    });
         } catch (Throwable t) {
             Status.error("bootstrap hook failed: " + t);
         }
     }
 
-    public static void install(ClassLoader classLoader) {
+    private static void install(ClassLoader classLoader) {
         if (classLoader == null || installed) return;
         installed = true;
         try {
