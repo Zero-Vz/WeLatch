@@ -71,6 +71,8 @@ case "$1" in
     echo "=== files ==="
     ls -l /data/adb/modules/welatch/payload /data/adb/modules/welatch/zygisk /data/adb/modules/welatch/native 2>/dev/null
     ls -l "/data/data/$TARGET/files/welatch" 2>/dev/null
+    echo "=== runtime native ==="
+    ls -l "/data/data/$TARGET/files/welatch/native" 2>/dev/null
     ;;
   *)
     echo "usage: $0 {get|set 0|1|style dim|icon|text|status|target|restart|diag}" >&2

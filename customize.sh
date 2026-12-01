@@ -49,15 +49,22 @@ ui_print "- LSPlant native library kept at $MODPATH/native/liblsplant.so"
 APP_DIR="/data/data/$TARGET_PKG"
 if [ -d "$APP_DIR" ]; then
   RUNTIME="$APP_DIR/files/welatch"
-  mkdir -p "$RUNTIME/payload"
+  mkdir -p "$RUNTIME/payload" "$RUNTIME/native"
   OWNER=$(stat -c '%u:%g' "$APP_DIR" 2>/dev/null)
   cp -f "$MODPATH/payload/antirecall.dex" "$RUNTIME/payload/antirecall.dex"
   cp -f "$STATE/config" "$RUNTIME/config"
+  # liblsplant.so must be loadable from the app's SELinux domain; /data/adb is normally
+  # unreadable there, so keep an app-private copy as the primary path.
+  cp -f "$MODPATH/native/liblsplant.so" "$RUNTIME/native/liblsplant.so"
   # Drop leftovers from the retired Pine engine so diagnostics stay unambiguous.
   rm -f "$RUNTIME/native/libpine.so" 2>/dev/null
   rm -f "$RUNTIME/diag.log" 2>/dev/null
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
   chmod -R 0700 "$RUNTIME" 2>/dev/null
+  # Owner-writable shared objects are rejected by the Android linker, so strip the
+  # write bit from the native library even though the directory stays 0700.
+  chmod 0500 "$RUNTIME/native/liblsplant.so" 2>/dev/null
+  chmod 0600 "$RUNTIME/payload/antirecall.dex" "$RUNTIME/config" 2>/dev/null
   ui_print "- Runtime payload copied into $RUNTIME"
 else
   ui_print "! $TARGET_PKG is not installed; payload will be copied on next install"

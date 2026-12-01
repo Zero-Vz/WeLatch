@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <sys/stat.h>
 
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -24,7 +25,14 @@ constexpr const char *TARGET_PACKAGE = "com.tencent.mm";
 constexpr const char *TARGET_DATA_DIR = "/data/data/com.tencent.mm";
 constexpr const char *APP_RUNTIME = "/data/data/com.tencent.mm/files/welatch";
 constexpr const char *DEX_PATH = "/data/data/com.tencent.mm/files/welatch/payload/antirecall.dex";
-constexpr const char *LSPLANT_PATH = "/data/adb/modules/welatch/native/liblsplant.so";
+// The loader runs inside the host app (SELinux untrusted_app), which usually cannot read
+// /data/adb. Prefer the copy placed in the app-private dir at install time, and keep the
+// module paths as a fallback for setups where the mount is reachable.
+constexpr const char *LSPLANT_CANDIDATES[] = {
+        "/data/data/com.tencent.mm/files/welatch/native/liblsplant.so",
+        "/data/adb/modules/welatch/native/liblsplant.so",
+        "/data/adb/modules_update/welatch/native/liblsplant.so",
+};
 constexpr const char *DIAG_PATH = "/data/data/com.tencent.mm/files/welatch/diag.log";
 constexpr const char *BRIDGE_CLASS = "com/silentguard/welatch/bridge/HookBridge";
 
@@ -39,7 +47,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.1";
+constexpr const char *BUILD_TAG = "0.3.2";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 void diag_reset() {
@@ -147,20 +155,34 @@ void load_payload(JNIEnv *env) {
     diag("load_payload: start");
     mkdir(APP_RUNTIME, 0700);
 
-    // Load liblsplant.so from the module's read-only directory (never writable).
+    // Resolve liblsplant.so from the first reachable candidate and force it to a
+    // non-writable mode: Android refuses to load writable shared objects.
+    const char *lib_path_str = nullptr;
     struct stat st;
-    if (stat(LSPLANT_PATH, &st) != 0) {
-        diag("load_payload: FAIL - liblsplant.so missing at %s", LSPLANT_PATH);
+    for (const char *candidate : LSPLANT_CANDIDATES) {
+        if (stat(candidate, &st) != 0) {
+            diag("load_payload: probe %s -> errno=%d", candidate, errno);
+            continue;
+        }
+        if (chmod(candidate, 0500) != 0) {
+            diag("load_payload: chmod %s failed errno=%d", candidate, errno);
+        }
+        diag("load_payload: using %s (size=%ld)", candidate, (long)st.st_size);
+        lib_path_str = candidate;
+        break;
+    }
+    if (!lib_path_str) {
+        diag("load_payload: FAIL - liblsplant.so not reachable from app context");
         return;
     }
     jclass system_cls = env->FindClass("java/lang/System");
     jmethodID load_lib = env->GetStaticMethodID(system_cls, "load", "(Ljava/lang/String;)V");
-    jstring lib_path = env->NewStringUTF(LSPLANT_PATH);
+    jstring lib_path = env->NewStringUTF(lib_path_str);
     env->CallStaticVoidMethod(system_cls, load_lib, lib_path);
     if (env->ExceptionCheck()) {
         env->ExceptionDescribe();
         env->ExceptionClear();
-        diag("load_payload: FAIL - System.load(liblsplant.so)");
+        diag("load_payload: FAIL - System.load(%s)", lib_path_str);
         return;
     }
     diag("load_payload: liblsplant.so loaded");
