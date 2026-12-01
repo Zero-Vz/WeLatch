@@ -68,7 +68,7 @@ static bool find_libart(std::string &path, uintptr_t &base, size_t &size) {
     return found;
 }
 
-bool ArtSymbol::parse(const std::string &path, uintptr_t elf_base, size_t /*mapSize*/) {
+bool ArtSymbol::parse(const std::string &path, uintptr_t elf_base) {
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) { LOGE("ArtSymbol: open %s failed", path.c_str()); return false; }
 
@@ -142,7 +142,7 @@ bool ArtSymbol::init() {
         return false;
     }
     base_ = base;
-    if (!parse(path, base, size)) return false;
+    if (!parse(path, base)) return false;
     ready_ = true;
     return true;
 }

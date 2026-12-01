@@ -9,8 +9,8 @@
 #include <string>
 #include <vector>
 
-#include "../../dobby/dobby.h"
-#include "../../lsplant/lsplant.hpp"
+#include <dobby.h>
+#include <lsplant.hpp>
 #include "art_symbol.h"
 #include "zygisk.hpp"
 

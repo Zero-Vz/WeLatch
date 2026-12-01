@@ -1,7 +1,6 @@
 #pragma once
 
-#include <cstddef>
-#include <functional>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -17,12 +16,9 @@ public:
 
 private:
     ArtSymbol() = default;
-    bool parse(const std::string &path, uintptr_t base, size_t size);
+    bool parse(const std::string &path, uintptr_t base);
 
     uintptr_t base_ = 0;
-    // map of symbol name -> offset
-    struct Entry { uintptr_t offset; };
-    std::string blob_;                 // raw file bytes
     bool ready_ = false;
 };
 
