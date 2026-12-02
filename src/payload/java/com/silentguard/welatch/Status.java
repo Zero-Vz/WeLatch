@@ -18,6 +18,16 @@ final class Status {
     private static volatile String lastError = "";
     /** Host process name, e.g. "com.tencent.mm" or "com.tencent.mm:push". */
     private static volatile String procName = "";
+    /**
+     * Canary state: pending / ok / failed. "pending" on disk after a crash means Hook() itself
+     * segfaulted, which is a different problem from Hook() returning null.
+     */
+    private static volatile String canary = "";
+
+    static void setCanary(String state) {
+        canary = state == null ? "" : state;
+        flush();
+    }
 
     static void setProcess(String name) {
         if (name != null && !name.isEmpty()) procName = name;
@@ -63,6 +73,7 @@ final class Status {
             if (!dir.isDirectory()) dir.mkdirs();
             String json = "{\"hooked\":" + (entryHooked && selfHooked) +
                     ",\"proc\":\"" + escape(procName) + "\"" +
+                    ",\"canary\":\"" + escape(canary) + "\"" +
                     ",\"payloadReached\":" + payloadReached +
                     ",\"entryHooked\":" + entryHooked +
                     ",\"selfHooked\":" + selfHooked +
