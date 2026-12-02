@@ -105,12 +105,31 @@ case "$1" in
   brief)
     TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
     [ -n "$TARGET" ] || TARGET=com.tencent.mm
+    # Say out loud what this shell is and where it looked: "no status.json" from a
+    # non-root shell or before the host has started looks exactly like a broken payload.
+    echo "uid=$(id -u 2>/dev/null) target=$TARGET"
+    RUNTIME=""
+    for base in /data/user/0 /data/data; do
+      if [ -d "$base/$TARGET/files/welatch" ]; then RUNTIME="$base/$TARGET/files/welatch"; break; fi
+    done
+    if [ -z "$RUNTIME" ]; then
+      echo "(no $TARGET/files/welatch - wrong target, or this shell is not root)"
+      exit 0
+    fi
+    echo "runtime=$RUNTIME"
     echo "=== status ==="
-    cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no status.json)"
+    if [ -r "$RUNTIME/status.json" ]; then
+      cat "$RUNTIME/status.json"
+    else
+      echo "(not written yet - the host has not started since the last install)"
+    fi
     echo "=== key loader lines ==="
-    grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' \
-      "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null | tail -20 ||
-      echo "(no diag.log)"
+    if [ -r "$RUNTIME/diag.log" ]; then
+      FOUND=$(grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' "$RUNTIME/diag.log" | tail -20)
+      [ -n "$FOUND" ] && echo "$FOUND" || echo "(diag.log has no loader milestones - stale or truncated)"
+    else
+      echo "(no diag.log - the loader has not run since the last install)"
+    fi
     ;;
   *)
     echo "usage: $0 {get|set 0|1|style dim|icon|text|status|brief|target|restart|diag}" >&2
