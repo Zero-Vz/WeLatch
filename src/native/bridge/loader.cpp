@@ -52,7 +52,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.8";
+constexpr const char *BUILD_TAG = "0.3.9";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -260,6 +260,8 @@ static bool register_bridge_natives(JNIEnv *env, jobject class_loader) {
 // few so a failure names the exact symbols this ROM does not expose.
 int g_res_ok = 0;
 int g_res_miss = 0;
+int g_hook_ok = 0;
+int g_hook_fail = 0;
 char g_miss_names[8][128];
 int g_miss_logged = 0;
 
@@ -290,10 +292,13 @@ bool init_lsplant(JNIEnv *env) {
     welatch::ArtSymbol::instance().stats(sym_total, sym_art);
     diag("init_lsplant: art symbols total=%d art_ns=%d", sym_total, sym_art);
     const char *probes[] = {
-            "_ZN3art9ArtMethod24ThrowInvocationTimeErrorEv",
+            "_ZNK3art11ClassLinker27SetEntryPointsToInterpreterEPNS_9ArtMethodE",
+            "art_quick_to_interpreter_bridge",
+            "_ZN3art11ClassLinker14RegisterNativeEPNS_6ThreadEPNS_9ArtMethodEPKv",
+            "_ZN3art11ClassLinker16UnregisterNativeEPNS_6ThreadEPNS_9ArtMethodE",
+            "_ZN3art9ArtMethod14RegisterNativeEPKvb",
+            "_ZN3art9ArtMethod16UnregisterNativeEv",
             "_ZN3art6mirror5Class11GetClassDefEv",
-            "_ZN3art11ClassLinker27SetEntryPointsToInterpreterEPNS_9ArtMethodE",
-            "_ZN3art15instrumentation15Instrumentation21InitializeMethodsCodeEPNS_9ArtMethodEPKv",
     };
     for (const char *probe : probes) {
         diag("init_lsplant: probe %s -> %d", probe,
@@ -304,7 +309,14 @@ bool init_lsplant(JNIEnv *env) {
             void *backup = nullptr;
             int rc = DobbyHook(target, (dobby_dummy_func_t)hooker,
                                (dobby_dummy_func_t *)&backup);
-            return rc == 0 ? backup : nullptr;
+            if (rc == 0 && backup) {
+                g_hook_ok++;
+                if (g_hook_ok <= 12) diag("inline_hooker: OK target=%p backup=%p", target, backup);
+                return backup;
+            }
+            g_hook_fail++;
+            if (g_hook_fail <= 12) diag("inline_hooker: FAIL rc=%d target=%p", rc, target);
+            return nullptr;
         },
         .inline_unhooker = [](void *func) -> bool { return DobbyDestroy(func) == 0; },
         .art_symbol_resolver = [](std::string_view name) -> void * {
@@ -330,7 +342,8 @@ bool init_lsplant(JNIEnv *env) {
         return false;
     }
     bool ok = g_lsplant_init(env, info);
-    diag("init_lsplant: %s (resolved=%d unresolved=%d)", ok ? "OK" : "FAILED", g_res_ok, g_res_miss);
+    diag("init_lsplant: %s (resolved=%d unresolved=%d hooks_ok=%d hooks_fail=%d)",
+         ok ? "OK" : "FAILED", g_res_ok, g_res_miss, g_hook_ok, g_hook_fail);
     return ok;
 }
 
