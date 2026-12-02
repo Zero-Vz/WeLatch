@@ -103,10 +103,15 @@ final class RevokeHooks {
      */
     private static void onUpdate(XC_MethodHook.MethodHookParam param) {
         try {
+            long msgId = param.args[0] instanceof Long ? (Long) param.args[0] : 0L;
             Object msg = param.args[1];
+            if (msgId == 0L || msg == null) return;
+
+            // Only rows the revoke handler just loaded through E3 are candidate targets. A user
+            // typing "撤回" in a normal message can never reach this branch.
+            if (MsgStore.rowFor(msgId) == null) return;
             if (!MsgStore.isRevokeTip(msg)) return;
 
-            long msgId = param.args[0] instanceof Long ? (Long) param.args[0] : 0L;
             String tipText = MsgStore.contentOf(msg);
             if (tipText == null) return;
 

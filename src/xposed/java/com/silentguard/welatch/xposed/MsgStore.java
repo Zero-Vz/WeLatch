@@ -125,8 +125,13 @@ final class MsgStore {
         }
     }
 
+    /**
+     * A revoke tip is recognised by its text, not by its type: the type is only set to 10000 a
+     * few instructions earlier in the same method, and hard-coding that value would silently
+     * stop blocking if this build uses a different system type - which would lose messages
+     * instead of merely missing the tip.
+     */
     static boolean isRevokeTip(Object msg) {
-        if (msg == null || typeOf(msg) != TYPE_SYSTEM) return false;
         String content = contentOf(msg);
         return content != null && content.contains("撤回");
     }
