@@ -1,6 +1,6 @@
 id=welatch
 name=WeLatch
-version=0.3.7
-versionCode=307
+version=0.3.8
+versionCode=308
 author=silentguard
 description=Single-purpose WeChat anti-recall module for 8.0.79_3182 Play. Includes KernelSU/APatch WebUI switch and status. No other enhancements.

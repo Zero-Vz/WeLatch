@@ -52,7 +52,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.7";
+constexpr const char *BUILD_TAG = "0.3.8";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -144,19 +144,31 @@ char shorty_kind(JNIEnv *env, jobject clazz, jmethodID is_prim, jmethodID get_na
 void remember_shorty(JNIEnv *env, jobject method) {
     jmethodID mid = env->FromReflectedMethod(method);
     if (!mid) return;
-    jclass method_cls = env->FindClass("java/lang/reflect/Method");
+    jclass obj_cls = env->GetObjectClass(method);
     jclass class_cls = env->FindClass("java/lang/Class");
-    if (!method_cls || !class_cls) return;
-    jmethodID get_return = env->GetMethodID(method_cls, "getReturnType", "()Ljava/lang/Class;");
-    jmethodID get_params = env->GetMethodID(method_cls, "getParameterTypes", "()[Ljava/lang/Class;");
+    if (!obj_cls || !class_cls) return;
+    jmethodID get_params = env->GetMethodID(obj_cls, "getParameterTypes", "()[Ljava/lang/Class;");
     jmethodID is_prim = env->GetMethodID(class_cls, "isPrimitive", "()Z");
     jmethodID get_name = env->GetMethodID(class_cls, "getName", "()Ljava/lang/String;");
-    if (!get_return || !get_params || !is_prim || !get_name) return;
+    if (!get_params || !is_prim || !get_name) return;
 
+    // Constructors are java.lang.reflect.Constructor: they have no return type and their
+    // shorty always starts with 'V'. Methods go through getReturnType.
     std::string shorty;
-    jobject ret = env->CallObjectMethod(method, get_return);
-    shorty.push_back(shorty_kind(env, ret, is_prim, get_name));
-    if (ret) env->DeleteLocalRef(ret);
+    jmethodID get_return = env->GetMethodID(obj_cls, "getReturnType", "()Ljava/lang/Class;");
+    if (get_return) {
+        jobject ret = env->CallObjectMethod(method, get_return);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            shorty.push_back('V');
+        } else {
+            shorty.push_back(shorty_kind(env, ret, is_prim, get_name));
+            if (ret) env->DeleteLocalRef(ret);
+        }
+    } else {
+        env->ExceptionClear();
+        shorty.push_back('V');
+    }
 
     auto params = (jobjectArray)env->CallObjectMethod(method, get_params);
     jsize count = params ? env->GetArrayLength(params) : 0;
