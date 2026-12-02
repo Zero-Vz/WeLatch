@@ -56,7 +56,33 @@ final class RevokeHooks {
             return;
         }
         installStorageHooks(cl);
+        installKeepMedia(cl);
         installReceive(cl);
+    }
+
+    /**
+     * l51.u.c() posts a cleanup runnable (l51.r) that logs "[deleteLocalFile] id:%s type:%s" and
+     * calls l51.ba.f(msg, flag), which publishes DeleteMsgEvent - the media plugins then drop the
+     * voice file and the full-size image. Keeping the row but not the file is why a kept voice
+     * message could not be played or transcribed, and a kept image showed "已清理" with only the
+     * blurred thumbnail from the message XML.
+     *
+     * l51.r is instantiated in exactly one place, inside the received-revoke handler, so skipping
+     * its run() only affects files belonging to a message this module just kept.
+     */
+    private static void installKeepMedia(ClassLoader cl) {
+        try {
+            XposedHelpers.findAndHookMethod("l51.r", cl, "run", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(null);
+                    XposedBridge.log("[WeLatch] kept local media: revoke cleanup skipped");
+                }
+            });
+            XposedBridge.log("[WeLatch] media keep hook ok");
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] media keep hook FAILED: " + t);
+        }
     }
 
     private static void installStorageHooks(ClassLoader cl) {

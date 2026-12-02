@@ -80,6 +80,12 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 （1.3.0 曾把 `f9.hb` 当成"插入并通知"的入口，实测反汇编它其实是
 `SELECT count(msgId) FROM ...`，一次通知都不发，判断错误，已删除。）
 
+1.4.1：提示出现的同一次撤回里，`l51.u.c()` 还会 post 一个 `l51.r` 任务，它就是
+"删除本地文件"那一步——日志 `[deleteLocalFile] id:%s type:%s`，随后调用
+`l51.ba.f(msg, flag)` 发出 `DeleteMsgEvent`，语音文件和原图由媒体插件删掉。只保住数据库那一行、
+不保住文件，就会出现"消息还在但语音播不了、转文字失败、图片显示已清理只剩模糊缩略图"。
+`l51.r` 在整个 dex 里只于 `l51.u.c()` 中被创建，所以跳过它的 `run()` 只影响模块刚保留的那条消息。
+
 ## 安装
 
 1. 卸载旧的 WeLatch Zygisk 模块（Magisk/KernelSU 模块列表里删除），重启。
