@@ -211,6 +211,9 @@ LsplantInitFn g_lsplant_init = nullptr;
 LsplantHookFn g_lsplant_hook = nullptr;
 LsplantDeoptFn g_lsplant_deopt = nullptr;
 
+int g_method_hook_ok = 0;
+int g_method_hook_fail = 0;
+
 // ── JNI methods exposed to HookBridge ────────────────────────────────────────
 
 // static Method nativeHook(Executable target, Object hooker, Method callback)
@@ -274,8 +277,6 @@ int g_res_miss = 0;
 int g_hook_ok = 0;
 int g_hook_fail = 0;
 int g_fuzzy_logged = 0;
-int g_method_hook_ok = 0;
-int g_method_hook_fail = 0;
 char g_miss_names[8][128];
 int g_miss_logged = 0;
 
