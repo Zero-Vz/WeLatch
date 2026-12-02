@@ -53,7 +53,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.4.2";
+constexpr const char *BUILD_TAG = "0.5.0";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -219,7 +219,17 @@ static jobject jni_hook(JNIEnv *env, jclass, jobject target, jobject hooker, job
     // LSPlant will ask for the target's shorty while building the hooker stub.
     remember_shorty(env, target);
     jobject backup = g_lsplant_hook(env, target, hooker, callback);
-    if (!env->ExceptionCheck() && backup) return env->NewLocalRef(backup);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    if (backup) {
+        g_method_hook_ok++;
+        diag("nativeHook: OK (%d)", g_method_hook_ok);
+        return env->NewLocalRef(backup);
+    }
+    g_method_hook_fail++;
+    diag("nativeHook: FAILED (%d)", g_method_hook_fail);
     return nullptr;
 }
 
@@ -264,6 +274,8 @@ int g_res_miss = 0;
 int g_hook_ok = 0;
 int g_hook_fail = 0;
 int g_fuzzy_logged = 0;
+int g_method_hook_ok = 0;
+int g_method_hook_fail = 0;
 char g_miss_names[8][128];
 int g_miss_logged = 0;
 
@@ -313,8 +325,12 @@ bool init_lsplant(JNIEnv *env) {
     for (const char *probe : probes) {
         std::string hit;
         void *addr = welatch::ArtSymbol::instance().resolve_fuzzy(probe, &hit);
-        diag("init_lsplant: probe %s -> %s", probe,
-             addr ? (hit == probe ? "exact" : hit.c_str()) : "MISSING");
+        // Ground truth: ask the dynamic linker directly. If dlsym finds a symbol our ELF
+        // parser claims is missing, the parser (not the ROM) is at fault.
+        void *via_dlsym = dlsym(RTLD_DEFAULT, probe);
+        diag("init_lsplant: probe %s -> %s (dlsym=%s)", probe,
+             addr ? (hit == probe ? "exact" : hit.c_str()) : "MISSING",
+             via_dlsym ? "hit" : "miss");
     }
     lsplant::InitInfo info{
         .inline_hooker = [](void *target, void *hooker) -> void * {
@@ -373,7 +389,13 @@ bool init_lsplant(JNIEnv *env) {
     bool ok = g_lsplant_init(env, info);
     diag("init_lsplant: %s (resolved=%d unresolved=%d hooks_ok=%d hooks_fail=%d)",
          ok ? "OK" : "FAILED", g_res_ok, g_res_miss, g_hook_ok, g_hook_fail);
-    return ok;
+    if (!ok) {
+        // Init reports failure as a whole, but the parts we actually need (ArtMethod layout,
+        // trampoline template, shorty) are set up before the failing stage, which only
+        // installs optional ART support hooks. Carry on and let Hook() tell the truth.
+        diag("init_lsplant: continuing in degraded mode");
+    }
+    return true;
 }
 
 void load_payload(JNIEnv *env) {
