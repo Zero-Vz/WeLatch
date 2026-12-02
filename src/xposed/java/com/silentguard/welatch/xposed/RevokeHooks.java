@@ -9,16 +9,24 @@ import de.robv.android.xposed.XposedHelpers;
 /**
  * Anti-revoke for WeChat 8.0.79_3182 Play, received messages only.
  *
- *   Ll51/u;->c(String talker, long msgSvrId, modelbase.p0, String, String, String)V
- *       loads the row with f9.E3(talker, svrId), rebuilds it as a type-10000 tip (Z0 / setType)
- *       and persists that through f9.ee(msgId, tip, true).
+ * The revoke tip is not a separate message: WeChat rewrites the original row in place. Inside
+ * l51.u.c() the order is
  *
- * The revoke tip is not a separate message: WeChat overwrites the row in place. So the single
- * row-update call is blocked - the row keeps its content - and a copy of the tip WeChat itself
- * composed (display name included) is inserted as a new system message with "（已保留）" appended.
+ *   E3(talker, svrId)      load the row
+ *   A1(...)                clone it
+ *   Z0 / setType           turn the clone into a tip
+ *   ee(msgId, tip, flag)   write the tip over the row   (invoke #115)
+ *   hb(tip)                insert a message + notify    (invoke #138)
  *
- * Own recalls are deliberately untouched: WeChat's normal behaviour is what is wanted there, so
- * the d1 scene hooks are gone.
+ * Blocking ee() keeps the row (the anti-revoke part). hb() is the second half: it is WeChat's own
+ * "insert message and tell the UI" path, so the tip hb() is about to insert gets its text
+ * rewritten instead of a row being inserted behind the UI's back. That is why the previous
+ * version only showed the tip after the conversation was reloaded - the row existed, but nothing
+ * had published it.
+ *
+ * Own recalls are left alone. They reach the same row update with the text "你撤回了一条消息",
+ * so anything whose tip starts with "你撤回" is skipped here and keeps WeChat's stock behaviour
+ * (row replaced, normal tip, no "（已保留）").
  */
 final class RevokeHooks {
 
@@ -26,12 +34,14 @@ final class RevokeHooks {
     private static final String REVOKE_ENTRY_METHOD = "c";
     private static final String REVOKE_ENTRY_REQ_CLASS = "com.tencent.mm.modelbase.p0";
 
-    private static final String FALLBACK_TIP = "撤回了一条消息（已保留）";
+    private static final String SELF_TIP_MARK = "你撤回";
 
     /** The row c() is about to replace, captured between E3 and the update call. */
     private static final ThreadLocal<Object> PENDING_ROW = new ThreadLocal<Object>();
 
     private static volatile long blockedMsgId = 0L;
+    private static volatile Object pendingTip = null;
+    private static volatile boolean tipPublished = false;
 
     private RevokeHooks() {}
 
@@ -41,8 +51,9 @@ final class RevokeHooks {
         installReceive(cl);
     }
 
-    /** E3 hands us the storage instance and the untouched row; ee is what rewrites the row. */
     private static void installStorageHooks(ClassLoader cl) {
+        final Class<?> msgClass = MsgStore.msgClass();
+
         try {
             XposedHelpers.findAndHookMethod(
                     MsgStore.STORE_CLASS, cl, "E3", String.class, long.class,
@@ -61,10 +72,8 @@ final class RevokeHooks {
         }
 
         try {
-            Class<?> msgClass = XposedHelpers.findClass(MsgStore.MSG_CLASS, cl);
             XposedHelpers.findAndHookMethod(
-                    MsgStore.STORE_CLASS, cl, "ee",
-                    long.class, msgClass, boolean.class,
+                    MsgStore.STORE_CLASS, cl, "ee", long.class, msgClass, boolean.class,
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
@@ -75,12 +84,26 @@ final class RevokeHooks {
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] update hook FAILED: " + t);
         }
+
+        // WeChat's own tip insert: keep the row, rewrite the text, let it publish.
+        try {
+            XposedHelpers.findAndHookMethod(
+                    MsgStore.STORE_CLASS, cl, "hb", msgClass,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            onNativeInsert(param);
+                        }
+                    });
+            XposedBridge.log("[WeLatch] publish hook ok");
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] publish hook FAILED: " + t);
+        }
     }
 
     /**
-     * Intercepts the write that turns a kept message into a revoke tip. The row is left alone and
-     * a copy of WeChat's own tip text is inserted instead, so the conversation shows the original
-     * message followed by "…撤回了一条消息（已保留）".
+     * Blocks the write that turns the kept message into a tip. The message itself is left alone;
+     * the tip WeChat composed is remembered so the publish step can reuse its text.
      */
     private static void onUpdate(XC_MethodHook.MethodHookParam param) {
         try {
@@ -88,41 +111,46 @@ final class RevokeHooks {
             Object msg = param.args[1];
             if (msgId == 0L || msg == null) return;
 
+            // Own recall: leave WeChat's behaviour untouched, including its own tip.
+            String text = MsgStore.contentOf(msg);
+            if (text == null || text.contains(SELF_TIP_MARK)) return;
+
             // Only rows the revoke handler just loaded through E3 are candidate targets, so a user
             // typing "撤回" in a normal message can never reach this branch.
             if (MsgStore.rowFor(msgId) == null) return;
             if (!MsgStore.isRevokeTip(msg)) return;
 
-            String tipText = MsgStore.contentOf(msg);
-            if (tipText == null) return;
-
-            boolean inserted = false;
-            try {
-                inserted = insertTip(msg, MsgStore.withSuffix(tipText));
-            } catch (Throwable t) {
-                XposedBridge.log("[WeLatch] tip insert failed: " + t);
-            }
-
-            // Block the update either way: losing the message is worse than missing the tip.
+            // Keep the row: this write is what destroys the message.
             param.setResult(0);
             blockedMsgId = msgId;
-            if (!inserted) Notice.show(FALLBACK_TIP);
+            pendingTip = msg;
+            XposedBridge.log("[WeLatch] update blocked, message kept");
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] update intercept failed: " + t);
         }
     }
 
-    private static boolean insertTip(Object source, String text) {
-        Object store = MsgStore.store();
-        if (store == null) throw new IllegalStateException("storage not captured");
-        Object tip = MsgStore.buildTip(source, text);
-        long id = MsgStore.insert(store, tip);
-        XposedBridge.log("[WeLatch] tip inserted id=" + id + " type=" + MsgStore.typeOf(tip)
-                + " talker=" + MsgStore.talkerOf(tip) + " text=" + text);
-        return true;
+    /** hb(): WeChat is inserting the tip and notifying the conversation itself. */
+    private static void onNativeInsert(XC_MethodHook.MethodHookParam param) {
+        try {
+            Object msg = param.args[0];
+            String text = MsgStore.contentOf(msg);
+            if (text == null || text.contains(SELF_TIP_MARK)) return;
+            if (!MsgStore.isRevokeTip(msg)) return;
+
+            if (!MsgStore.hasSuffix(text)) {
+                MsgStore.setContent(msg, MsgStore.withSuffix(text));
+                text = MsgStore.contentOf(msg);
+            }
+            pendingTip = msg;
+            tipPublished = true;
+            XposedBridge.log("[WeLatch] WeChat publishes the tip: " + text);
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] publish intercept failed: " + t);
+        }
     }
 
-    /** Received revoke: the handler itself runs, only its write is stopped. */
+    /** Received revoke: the handler runs, only its row write is stopped. */
     private static void installReceive(ClassLoader cl) {
         try {
             final Class<?> request = XposedHelpers.findClass(REVOKE_ENTRY_REQ_CLASS, cl);
@@ -133,15 +161,16 @@ final class RevokeHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            // Reset per revoke: verifyKept() must only restore a row this very
-                            // call blocked, never one left over from an earlier event.
+                            // Reset per revoke: the checks below must only act on this event.
                             blockedMsgId = 0L;
+                            pendingTip = null;
+                            tipPublished = false;
                             PENDING_ROW.remove();
                         }
 
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            verifyKept((String) param.args[0],
+                            finish((String) param.args[0],
                                     param.args[1] instanceof Long ? (Long) param.args[1] : 0L);
                         }
                     });
@@ -152,17 +181,32 @@ final class RevokeHooks {
     }
 
     /**
-     * If the row is gone after c() returns, another branch deleted it instead of updating it;
-     * put a copy back. Only runs when this module really did block an update, so a transient
-     * lookup failure cannot create duplicates.
+     * After the handler returns: if WeChat already published the tip, nothing to do. If it did
+     * not (a branch this build does not take), insert the copy ourselves so the text at least
+     * exists, and make sure the row is still there.
      */
-    private static void verifyKept(String talker, long serverId) {
+    private static void finish(String talker, long serverId) {
         Object store = MsgStore.store();
         Object row = PENDING_ROW.get();
         PENDING_ROW.remove();
-        if (store == null || row == null || talker == null || serverId == 0L) return;
-        if (blockedMsgId == 0L) return;
+        Object tip = pendingTip;
+        pendingTip = null;
+        if (store == null || talker == null || serverId == 0L || blockedMsgId == 0L) return;
 
+        if (!tipPublished && tip != null) {
+            String text = MsgStore.contentOf(tip);
+            try {
+                long id = MsgStore.insert(store, MsgStore.buildTip(
+                        tip, MsgStore.hasSuffix(text) ? text : MsgStore.withSuffix(text)));
+                XposedBridge.log("[WeLatch] fallback tip inserted id=" + id
+                        + " (no publish path, needs a chat reload)");
+            } catch (Throwable t) {
+                XposedBridge.log("[WeLatch] fallback tip failed: " + t);
+                Notice.show("撤回了一条消息（已保留）");
+            }
+        }
+
+        if (row == null) return;
         try {
             Method find = XposedHelpers.findMethodExact(store.getClass(), "E3",
                     String.class, long.class);

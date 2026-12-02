@@ -79,6 +79,10 @@ final class MsgStore {
         return msgClass != null;
     }
 
+    static Class<?> msgClass() {
+        return msgClass;
+    }
+
     static Object store() {
         return store;
     }
@@ -165,6 +169,15 @@ final class MsgStore {
 
     static String withSuffix(String tipText) {
         return tipText + SUFFIX;
+    }
+
+    static boolean hasSuffix(String tipText) {
+        return tipText != null && tipText.endsWith(SUFFIX);
+    }
+
+    /** Rewrites the text of a message object, used to adjust the tip WeChat is about to insert. */
+    static void setContent(Object msg, String text) {
+        setString(msg, "Z0", text);
     }
 
     /**
