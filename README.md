@@ -47,6 +47,26 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 拦截方式：跳过原方法体（删除消息行的就是这段代码）。`d1` 需要额外把 scene 队列收尾，
 否则 pending scene 永远不释放，`completeScene()` 就是补这一步。
 
+## 撤回提示怎么来的（1.1.0）
+
+微信的"XXX撤回了一条消息"不是一个独立消息，而是**原消息那一行被就地改写**：
+`l51.u.c()` 用 `f9.E3(talker, svrId)` 取出该行，把内容改成提示、类型改成 10000，再用
+`f9.ee(msgId, tip, flag)` 写回。所以早先版本整段跳过 `c()` 能保住消息，却拿不到任何提示
+（只能弹 Toast）。
+
+1.1.0 改成只挡那一次写回：`ee` 被拦下 → 数据库里那行保持原样；同时把微信已经拼好的提示
+（**含它自己解析出来的人名**，群昵称/备注规则都不用我们重写）复制成一条新的 type=10000
+消息，尾部加"（已保留）"再插回去。
+
+这套映射是读 DEX 得到的，不是猜的：`e9.A1(e9)` 是克隆辅助方法，逐字段 getter/setter 成对
+复制，得到 `getMsgId/setMsgId`、`I0/n1`(msgSvrId)、`getType/setType`、`getCreateTime/a1`、
+`N0/s1`(talker)、`j/Z0`(content) 等；顺序与 `convertFrom()` 打印的
+"msgId / msgSvrId / type / createTime / talker / flag / content" 一致，而 `c()` 在写回前
+正好调用 `Z0()` 与 `setType()`，把 content 和 type 钉死。
+
+降级：插入失败也照样挡写回（宁可没有提示也不丢消息），此时回落到 Toast；插入成功则不再弹窗。
+`c()` 返回后若发现该行已被别的分支删除，会用 `E3` 取到的那份副本补回去。
+
 ## 安装
 
 1. 卸载旧的 WeLatch Zygisk 模块（Magisk/KernelSU 模块列表里删除），重启。

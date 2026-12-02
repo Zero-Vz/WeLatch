@@ -150,6 +150,9 @@ final class RevokeHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
+                            // Reset per revoke: verifyKept() must only restore a row this very
+                            // call blocked, never one left over from an earlier event.
+                            blockedMsgId = 0L;
                             PENDING_ROW.remove();
                         }
 
