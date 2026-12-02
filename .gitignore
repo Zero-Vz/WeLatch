@@ -11,3 +11,5 @@ src/native/lsplant/liblsplant.so
 src/native/lsplant/lsplant.hpp
 .DS_Store
 src/native/bridge/payload_dex.h
+
+WeLatch.apk

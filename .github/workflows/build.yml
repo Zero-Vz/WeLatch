@@ -26,116 +26,17 @@ jobs:
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
           [ -n "$SDKMANAGER" ] || { echo "sdkmanager not found" >&2; exit 1; }
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          # LSPlant is written against the NDK r30 toolchain (C++23 static-lambda and
-          # consteval operator->* tricks); clang 18 rejects its sources.
-          "$SDKMANAGER" --install "ndk;30.0.16248370"
-          echo "LSPLANT_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
-          "$SDKMANAGER" --list_installed | grep -E 'platforms;android-35|build-tools;35.0.0|ndk;27.2.12479018|ndk;30.0.16248370'
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" --list_installed | grep -E 'platforms;android-35|build-tools;35.0.0'
 
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.9'
-
-      - name: Fetch native hook dependencies (Dobby + LSPlant)
+      # No NDK, no LSPlant, no Dobby: the module is a plain Xposed APK. The framework owns the
+      # ART layer, which is the only layer that can cope with this ROM's stripped libart.so.
+      - name: Build Xposed module APK
         run: |
-          mkdir -p src/native/dobby src/native/lsplant
-          # Dobby must be compiled with -fPIC to link into our shared library.
-          git clone --depth 1 --recursive https://github.com/LSPosed/Dobby.git /tmp/dobby-src
-          cmake -S /tmp/dobby-src -B /tmp/dobby-build \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-27 \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DDOBBY_GENERATE_SHARED=OFF -DBUILD_EXAMPLE=OFF -DBUILD_TEST=OFF
-          cmake --build /tmp/dobby-build --parallel 2
-          cp /tmp/dobby-src/include/dobby.h src/native/dobby/
-          STATIC_LIB=$(find /tmp/dobby-build -name 'libdobby.a' | head -1)
-          [ -n "$STATIC_LIB" ] || { echo "libdobby.a not built" >&2; exit 1; }
-          cp "$STATIC_LIB" src/native/dobby/libdobby.a
-          ls -lh src/native/dobby src/native/lsplant
-
-      # The Maven artifact (org.lsposed.lsplant:lsplant-standalone:6.4, April 2024) predates
-      # Android 16/17 ART and cannot resolve the symbols sdk 37 renamed or inlined away
-      # (ArtMethod::RegisterNative, ClassLinker::SetEntryPointsToInterpreter, ...).
-      # Build the maintained fork instead: it declares API 21-37 support and probes several
-      # mangled spellings per ART function with fallbacks.
-      - name: Build LSPlant from source
-        env:
-          LSPLANT_REF: 2d22a122fbd061b57501c678908d57f2616b5e0d
-        run: |
-          git init -q /tmp/lsplant-src
-          cd /tmp/lsplant-src
-          git remote add origin https://github.com/JingMatrix/LSPlant.git
-          # Fetch the pinned commit by SHA: a shallow clone of master would not contain it once
-          # master moves on, and upstream is still adding ART-version fixes.
-          git fetch --depth 1 origin "$LSPLANT_REF" || git fetch --depth 200 origin master
-          git checkout -q FETCH_HEAD 2>/dev/null || git checkout -q "$LSPLANT_REF"
-          # lsplant -> external/dex_builder -> external/parallel_hashmap (nested submodules).
-          git submodule update --init --recursive --depth 1
-          cd "$GITHUB_WORKSPACE"
-          # LSPlant is built from C++23 module units, which CMake only supports with Ninja.
-          command -v ninja >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build; }
-          # Pin CMake 3.31: the runner's CMake 4.x synthesizes a C++23 std module target from
-          # the host's libstdc++ headers, which cannot compile against the NDK sysroot.
-          curl -fsSL -o /tmp/cmake.tar.gz \
-            https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
-          mkdir -p /tmp/cmake && tar -xzf /tmp/cmake.tar.gz -C /tmp/cmake --strip-components=1
-          CMAKE=/tmp/cmake/bin/cmake
-          "$CMAKE" --version
-          "$CMAKE" -G Ninja -S /tmp/lsplant-src/lsplant/src/main/jni -B /tmp/lsplant-build \
-            -DCMAKE_TOOLCHAIN_FILE="$LSPLANT_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-27 \
-            -DANDROID_STL=c++_static \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=ON \
-            -DLSPLANT_BUILD_SHARED=ON \
-            -DDEBUG_SYMBOLS_PATH=/tmp/lsplant-build/symbols
-          "$CMAKE" --build /tmp/lsplant-build --target lsplant --parallel 2
-          cp /tmp/lsplant-src/lsplant/src/main/jni/include/lsplant.hpp src/native/lsplant/
-          LSPLANT_SO=$(find /tmp/lsplant-build -name 'liblsplant.so' | head -1)
-          [ -n "$LSPLANT_SO" ] || { echo "liblsplant.so not built" >&2; exit 1; }
-          cp "$LSPLANT_SO" src/native/lsplant/liblsplant.so
-          # Self-contained .so: libc++ must be linked in, since WeChat ships no libc++_shared.
-          READELF="$LSPLANT_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          "$READELF" -d src/native/lsplant/liblsplant.so | grep NEEDED || true
-          if "$READELF" -d src/native/lsplant/liblsplant.so | grep -q libc++_shared; then
-            echo "liblsplant.so still depends on libc++_shared.so" >&2
-            exit 1
-          fi
-          ls -lh src/native/lsplant
-
-      - name: Build payload library
-        run: gradle :payload:assembleRelease --no-daemon
-
-      - name: Convert classes to DEX
-        run: |
-          chmod +x scripts/build_payload.sh
-          ./scripts/build_payload.sh
-
-      - name: Embed payload DEX into the loader
-        run: python3 scripts/embed_dex.py payload/antirecall.dex src/native/bridge/payload_dex.h
-
-      - name: Build Zygisk native loader
-        run: |
-          cmake -S src/native -B build/native \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-27 \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/native --parallel 2
-          mkdir -p zygisk native
-          cp build/native/libwelatch_zygisk.so zygisk/arm64-v8a.so
-          cp src/native/lsplant/liblsplant.so native/liblsplant.so
-
-      - name: Package Magisk module
-        run: |
-          zip -r WeLatch.zip \
-            module.prop customize.sh uninstall.sh action.sh config.sh service.sh \
-            payload/antirecall.dex native/liblsplant.so zygisk webroot
+          chmod +x scripts/build_apk.sh
+          ./scripts/build_apk.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WeLatch
-          path: WeLatch.zip
+          name: WeLatch-apk
+          path: WeLatch.apk
