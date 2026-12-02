@@ -23,6 +23,12 @@ public final class HookBridge {
         MethodHook hooker = new MethodHook(member, callback);
         Executable executable = (Executable) member;
         Method backup = nativeHook(executable, hooker, CALLBACK_METHOD);
+        // LSPlant returns null when it cannot hook the method. Failing loudly keeps status.json
+        // honest: a "hooked" checkbox must never be ticked by a hook that was never installed.
+        if (backup == null) {
+            throw new IllegalStateException("engine rejected "
+                    + member.getDeclaringClass().getName() + "." + member.getName());
+        }
         hooker.backup = backup;
         return new Handle(hooker);
     }

@@ -57,6 +57,7 @@ final class RevokeHooks {
             Status.markEntry(true);
         } catch (Throwable t) {
             Status.markEntry(false);
+            Status.error("entry hook: " + t);
         }
 
         try {
@@ -111,6 +112,7 @@ final class RevokeHooks {
             Status.markSelf(true);
         } catch (Throwable t) {
             Status.markSelf(false);
+            Status.error("self hook: " + t);
         }
     }
 
