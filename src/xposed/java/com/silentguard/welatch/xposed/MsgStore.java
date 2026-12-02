@@ -52,7 +52,20 @@ final class MsgStore {
             {"U0", "v1", String.class},
     };
 
-    private static final String[] INSERT_METHODS = {"Ic", "lb", "hb", "xc", "Mc"};
+    /**
+     * Insert paths in the order they are tried. xc() comes first because it is the only one that
+     * also tells the UI: xc(msg) is WeChat's own processAddMsg path and compiles to
+     * zc(msg, false), which inserts the row and then calls doNotify() plus
+     * c1(new op3.l0(talker, "insert", msg, flag)) - the pair that makes a new message appear
+     * without waiting for a conversation reload. Ic/lb/Mc only write the table.
+     */
+    private static final String[] INSERT_METHODS = {"xc", "Ic", "lb", "Mc"};
+
+    private static volatile String lastInsertMethod = "";
+
+    static String lastInsertMethod() {
+        return lastInsertMethod;
+    }
 
     private static Class<?> msgClass;
     private static volatile Object store;
@@ -190,7 +203,10 @@ final class MsgStore {
             try {
                 Object result = XposedHelpers.callMethod(storage, name, msg);
                 long id = result instanceof Number ? ((Number) result).longValue() : 0L;
-                if (id > 0L) return id;
+                if (id > 0L) {
+                    lastInsertMethod = name;
+                    return id;
+                }
                 XposedBridge.log("[WeLatch] insert via " + name + " returned " + id);
             } catch (Throwable t) {
                 last = t;

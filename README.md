@@ -71,6 +71,15 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 所以既没有提示也没有 Toast。现在按继承链逐级查找，并且把 `id <= 0` 当作失败去试下一个插入方法。
 `c()` 返回后若发现该行已被别的分支删除，会用 `E3` 取到的那份副本补回去。
 
+1.4.0：提示改成"插完就通知"。`ee` 的实现是 `update 那一行 → doNotify() → c1(op3.l0(talker,
+"update", msg, flag))`，拦掉它连通知一起没了，所以之前插的行虽然进了库，界面却完全不知道。
+现在插入走 `f9.xc(tip)`——它就是 `processAddMsg` 用的 `zc(tip, false)`，内部插库后自己调用
+`doNotify()` + `c1(op3.l0(talker, "insert", tip, flag))`，和微信自己收消息的路径一致，
+所以提示当场出现；插入点也从"c() 返回之后"提前到"拦下 ee 的那一刻"，不再依赖 handler 后续分支。
+
+（1.3.0 曾把 `f9.hb` 当成"插入并通知"的入口，实测反汇编它其实是
+`SELECT count(msgId) FROM ...`，一次通知都不发，判断错误，已删除。）
+
 ## 安装
 
 1. 卸载旧的 WeLatch Zygisk 模块（Magisk/KernelSU 模块列表里删除），重启。

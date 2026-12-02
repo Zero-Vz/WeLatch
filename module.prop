@@ -1,6 +1,6 @@
 id=welatch
 name=WeLatch
-version=1.3.0
-versionCode=1300
+version=1.4.0
+versionCode=1400
 author=silentguard
 description=WeChat 8.0.79 anti-recall as an Xposed module (Vector/LSPosed). Blocks received and self revokes, keeps the message, shows 撤回了一条消息（已保留）. No other enhancements.
