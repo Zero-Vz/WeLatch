@@ -18,6 +18,7 @@
 #include <dobby.h>
 #include <lsplant.hpp>
 #include "art_symbol.h"
+#include "payload_dex.h"
 #include "zygisk.hpp"
 
 #define LOG_TAG "WeLatch"
@@ -30,7 +31,6 @@ constexpr const char *TARGET_PACKAGE = "com.tencent.mm";
 constexpr const char *TARGET_DATA_DIR = "/data/data/com.tencent.mm";
 constexpr const char *TARGET_DATA_DIR_USER = "/data/user/0/com.tencent.mm";
 constexpr const char *APP_RUNTIME = "/data/data/com.tencent.mm/files/welatch";
-constexpr const char *DEX_PATH = "/data/data/com.tencent.mm/files/welatch/payload/antirecall.dex";
 // The loader runs inside the host app (SELinux untrusted_app), which usually cannot read
 // /data/adb. Prefer the copy placed in the app-private dir at install time, and keep the
 // module paths as a fallback for setups where the mount is reachable.
@@ -83,21 +83,6 @@ void diag_reset() {
         fclose(f);
     }
     chmod(DIAG_PATH, 0666);
-}
-
-std::vector<jbyte> read_file(const char *path) {
-    std::vector<jbyte> out;
-    FILE *f = fopen(path, "rb");
-    if (!f) return out;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size > 0) {
-        out.resize((size_t)size);
-        fread(out.data(), 1, out.size(), f);
-    }
-    fclose(f);
-    return out;
 }
 
 bool jstring_equals(JNIEnv *env, jstring value, const char *expected) {
@@ -446,9 +431,12 @@ void load_payload(JNIEnv *env) {
 
     if (!init_lsplant(env)) return;
 
-    auto bytes = read_file(DEX_PATH);
-    if (bytes.empty()) { diag("load_payload: FAIL - DEX missing"); return; }
-    diag("load_payload: DEX read OK (%d bytes)", (int)bytes.size());
+    // The DEX is compiled into this library. Keeping it as a file under the host's files/
+    // directory meant that any storage cleaner (or WeChat's own cleanup) emptying that directory
+    // turned the module into a silent no-op: no DEX, no payload, no error the user could see.
+    std::vector<jbyte> bytes(reinterpret_cast<const jbyte *>(kPayloadDex),
+                             reinterpret_cast<const jbyte *>(kPayloadDex) + kPayloadDexLen);
+    diag("load_payload: DEX embedded (%d bytes)", (int)bytes.size());
 
     jbyteArray array = env->NewByteArray((jsize)bytes.size());
     env->SetByteArrayRegion(array, 0, (jsize)bytes.size(), bytes.data());

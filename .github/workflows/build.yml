@@ -114,6 +114,9 @@ jobs:
           chmod +x scripts/build_payload.sh
           ./scripts/build_payload.sh
 
+      - name: Embed payload DEX into the loader
+        run: python3 scripts/embed_dex.py payload/antirecall.dex src/native/bridge/payload_dex.h
+
       - name: Build Zygisk native loader
         run: |
           cmake -S src/native -B build/native \
@@ -129,7 +132,7 @@ jobs:
       - name: Package Magisk module
         run: |
           zip -r WeLatch.zip \
-            module.prop customize.sh uninstall.sh action.sh config.sh \
+            module.prop customize.sh uninstall.sh action.sh config.sh service.sh \
             payload/antirecall.dex native/liblsplant.so zygisk webroot
 
       - uses: actions/upload-artifact@v4

@@ -19,14 +19,40 @@ mkdir -p "$STATE"
 # Upgrade existing installs that predate recall_style.
 grep -q '^recall_style=' "$STATE/config" || printf 'recall_style=dim\n' >> "$STATE/config"
 
+# The host's private dir is spelled differently depending on the ROM and on which mount
+# namespace the caller sees, and [ -d ] on a missing namespace looks identical to a wiped dir.
+# Resolve once, and print the probe result when nothing matches.
+resolve_runtime() {
+  for base in /data/data /data/user/0 /data/user_de/0; do
+    if [ -d "$base/$PKG/files/welatch" ]; then echo "$base/$PKG/files/welatch"; return 0; fi
+  done
+  return 1
+}
+pkg_name() {
+  P=$(awk -F= '$1=="target"{print $2}' "$STATE/config" 2>/dev/null | tr -d ' \r')
+  [ -n "$P" ] || P=com.tencent.mm
+  echo "$P"
+}
+
 sync_host_config() {
-  TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+  TARGET=$(pkg_name)
   [ -n "$TARGET" ] || return 0
-  [ -d "/data/data/$TARGET" ] || return 0
-  mkdir -p "/data/data/$TARGET/files/welatch"
-  cp "$STATE/config" "/data/data/$TARGET/files/welatch/config"
-  chown -R "$(stat -c '%u:%g' "/data/data/$TARGET" 2>/dev/null || echo 0)" "/data/data/$TARGET/files/welatch" 2>/dev/null || true
-  chmod -R 0700 "/data/data/$TARGET/files/welatch" 2>/dev/null || true
+  RT=$(resolve_runtime)
+  if [ -z "$RT" ]; then
+    for base in /data/data /data/user/0 /data/user_de/0; do
+      if [ -d "$base/$TARGET" ]; then RT="$base/$TARGET/files/welatch"; break; fi
+    done
+  fi
+  [ -n "$RT" ] || return 0
+  mkdir -p "$RT" 2>/dev/null
+  cp -f "$STATE/config" "$RT/config" 2>/dev/null
+  OWNER=$(stat -c '%u:%g' "${RT%/files/welatch}" 2>/dev/null)
+  [ -n "$OWNER" ] && chown -R "$OWNER" "$RT" 2>/dev/null
+  # Only the config and the directory may change mode here. A blanket "chmod -R 0700" made
+  # liblsplant.so owner-writable, and the Android linker refuses to load such a library - so
+  # toggling the switch in the WebUI used to kill the module on the next WeChat start.
+  chmod 0700 "$RT" 2>/dev/null
+  chmod 0600 "$RT/config" 2>/dev/null
 }
 
 case "$1" in
@@ -52,10 +78,10 @@ case "$1" in
     sync_host_config
     ;;
   status)
-    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
-    APP_STATUS="/data/data/$TARGET/files/welatch/status.json"
-    if [ -r "$APP_STATUS" ]; then
-      cat "$APP_STATUS"
+    PKG=$(pkg_name)
+    RT=$(resolve_runtime)
+    if [ -n "$RT" ] && [ -r "$RT/status.json" ]; then
+      cat "$RT/status.json"
     elif [ -r "$STATE/status.json" ]; then
       cat "$STATE/status.json"
     else
@@ -67,13 +93,15 @@ case "$1" in
     ;;
   restart)
     # Android toybox xargs has no -I, so do this in shell directly.
-    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    TARGET=$(pkg_name)
     [ -n "$TARGET" ] || TARGET=com.tencent.mm
     am force-stop "$TARGET"
     am start -n "$TARGET/com.tencent.mm.ui.LauncherUI"
     ;;
   diag)
-    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    TARGET=$(pkg_name)
+    RT=$(resolve_runtime)
+    [ -n "$RT" ] || RT="$RT"
     echo "=== module state ==="
     if [ -f /data/adb/modules/welatch/disable ]; then echo "DISABLED (disable flag present)"; fi
     if [ -f /data/adb/modules/welatch/remove ]; then echo "PENDING REMOVE (remove flag present)"; fi
@@ -101,9 +129,9 @@ case "$1" in
     echo "=== loader.log (zygote stage) ==="
     cat "$STATE/loader.log" 2>/dev/null || echo "(empty - Zygisk never loaded the module)"
     echo "=== native diag.log ==="
-    cat "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null || echo "(no native diag - loader never reached postAppSpecialize)"
+    cat "$RT/diag.log" 2>/dev/null || echo "(no native diag - loader never reached postAppSpecialize)"
     echo "=== app status.json ==="
-    cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no app status - payload did not execute)"
+    cat "$RT/status.json" 2>/dev/null || echo "(no app status - payload did not execute)"
     echo "=== logcat WeLatch ==="
     logcat -d -s WeLatch 2>/dev/null | tail -60 || echo "(logcat unavailable)"
     echo "=== logcat LSPlant ==="
@@ -112,47 +140,45 @@ case "$1" in
     cat "$STATE/config"
     echo "=== files ==="
     ls -l /data/adb/modules/welatch/payload /data/adb/modules/welatch/zygisk /data/adb/modules/welatch/native 2>/dev/null
-    ls -l "/data/data/$TARGET/files/welatch" 2>/dev/null
+    ls -l "$RT" 2>/dev/null
     echo "=== runtime native ==="
-    ls -l "/data/data/$TARGET/files/welatch/native" 2>/dev/null
+    ls -l "$RT/native" 2>/dev/null
     ;;
   brief)
-    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
-    [ -n "$TARGET" ] || TARGET=com.tencent.mm
-    # Say out loud what this shell is and where it looked: "no status.json" from a
-    # non-root shell or before the host has started looks exactly like a broken payload.
-    echo "uid=$(id -u 2>/dev/null) target=$TARGET"
-    RUNTIME=""
-    for base in /data/user/0 /data/data; do
-      if [ -d "$base/$TARGET/files/welatch" ]; then RUNTIME="$base/$TARGET/files/welatch"; break; fi
-    done
-    if [ -z "$RUNTIME" ]; then
-      echo "(no $TARGET/files/welatch - wrong target, or this shell is not root)"
+    PKG=$(pkg_name)
+    echo "uid=$(id -u 2>/dev/null) target=$PKG"
+    RT=$(resolve_runtime)
+    if [ -z "$RT" ]; then
+      echo "(no files/welatch under /data/data, /data/user/0, /data/user_de/0 for $PKG)"
+      for base in /data/data /data/user/0 /data/user_de/0; do
+        echo "  probe $base/$PKG: $(ls -ld "$base/$PKG" 2>&1 | head -1)"
+      done
       exit 0
     fi
-    echo "runtime=$RUNTIME"
-    echo "=== install stamp ==="
-    cat "$RUNTIME/installed.txt" 2>/dev/null || echo "(missing - runtime copy predates 0.7.0)"
+    echo "runtime=$RT"
+    echo "=== deploy stamp ==="
+    cat "$RT/deployed.txt" 2>/dev/null || cat "$RT/installed.txt" 2>/dev/null \
+      || echo "(missing - runtime was not deployed by 0.8.0)"
     echo "=== status ==="
-    if [ -r "$RUNTIME/status.json" ]; then
-      cat "$RUNTIME/status.json"
+    if [ -r "$RT/status.json" ]; then
+      cat "$RT/status.json"
     else
-      echo "(not written yet - the host has not started since the last install)"
+      echo "(not written yet - the host has not started since the last deploy)"
     fi
-    # Subprocesses (":push" and friends) keep their own file so they cannot clobber the main one.
-    for f in "$RUNTIME"/status-*.json; do
+    for f in "$RT"/status-*.json; do
       [ -f "$f" ] || continue
       echo "--- $(basename "$f")"
       cat "$f"
     done
     echo "=== key loader lines ==="
-    if [ -r "$RUNTIME/diag.log" ]; then
-      FOUND=$(grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' "$RUNTIME/diag.log" | tail -20)
-      [ -n "$FOUND" ] && echo "$FOUND" || echo "(diag.log has no loader milestones - stale or truncated)"
+    if [ -r "$RT/diag.log" ]; then
+      FOUND=$(grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant|payload)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' "$RT/diag.log" | tail -20)
+      [ -n "$FOUND" ] && echo "$FOUND" || echo "(diag.log has no loader milestones)"
     else
-      echo "(no diag.log - the loader has not run since the last install)"
+      echo "(no diag.log - the loader has not run in this process yet)"
     fi
     ;;
+
   *)
     echo "usage: $0 {get|set 0|1|style dim|icon|text|status|brief|target|restart|diag}" >&2
     exit 64
