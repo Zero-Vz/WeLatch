@@ -1,11 +1,11 @@
 package com.silentguard.welatch.xposed;
 
+import android.app.AndroidAppHelper;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
 
-import de.robv.android.xposed.AndroidAppHelper;
 import de.robv.android.xposed.XposedBridge;
 
 /**
