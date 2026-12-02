@@ -143,8 +143,7 @@ final class MsgStore {
             try {
                 Object value = XposedHelpers.callMethod(source, (String) field[0]);
                 if (value == null) continue;
-                Method setter = XposedHelpers.findMethodExact(msgClass, (String) field[1],
-                        (Class<?>) field[2]);
+                Method setter = findSetter((String) field[1], (Class<?>) field[2]);
                 setter.invoke(copy, value);
             } catch (Throwable ignored) {
                 // A pair this build does not have is left at its default.
@@ -168,19 +167,24 @@ final class MsgStore {
         return tipText + SUFFIX;
     }
 
+    /**
+     * A row id is only valid when positive; -1 and 0 are the failure codes the storage uses.
+     * Trying the next signature on failure is what turns "insert returned -1" into a real row.
+     */
     static long insert(Object storage, Object msg) {
         Throwable last = null;
         for (String name : INSERT_METHODS) {
             try {
                 Object result = XposedHelpers.callMethod(storage, name, msg);
-                if (result instanceof Long) return (Long) result;
-                if (result instanceof Integer) return (Integer) result;
-                return 0L;
+                long id = result instanceof Number ? ((Number) result).longValue() : 0L;
+                if (id > 0L) return id;
+                XposedBridge.log("[WeLatch] insert via " + name + " returned " + id);
             } catch (Throwable t) {
                 last = t;
+                XposedBridge.log("[WeLatch] insert via " + name + " threw: " + t);
             }
         }
-        throw new IllegalStateException("no insert path accepted MsgInfo", last);
+        throw new IllegalStateException("no insert path produced a row id", last);
     }
 
     // ── reflection helpers ───────────────────────────────────────────────────
@@ -196,7 +200,7 @@ final class MsgStore {
 
     private static void setString(Object target, String setter, String value) {
         try {
-            XposedHelpers.findMethodExact(msgClass, setter, String.class).invoke(target, value);
+            findSetter(setter, String.class).invoke(target, value);
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
         }
@@ -204,7 +208,7 @@ final class MsgStore {
 
     private static void setInt(Object target, String setter, int value) {
         try {
-            XposedHelpers.findMethodExact(msgClass, setter, int.class).invoke(target, value);
+            findSetter(setter, int.class).invoke(target, value);
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
         }
@@ -212,9 +216,28 @@ final class MsgStore {
 
     private static void setLong(Object target, String setter, long value) {
         try {
-            XposedHelpers.findMethodExact(msgClass, setter, long.class).invoke(target, value);
+            findSetter(setter, long.class).invoke(target, value);
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
         }
+    }
+
+    /**
+     * XposedHelpers.findMethodExact only calls getDeclaredMethod on the class it is given, and most
+     * MsgInfo setters are declared two levels up: e9 extends ny0.q3 extends hn.c8, and setMsgId /
+     * setType / n1 / a1 live in hn.c8. Looking them up on e9 threw NoSuchMethodError, so the copy
+     * kept its original row id and the first insert came back -1.
+     */
+    private static Method findSetter(String name, Class<?> type) throws NoSuchMethodException {
+        for (Class<?> c = msgClass; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Method method = c.getDeclaredMethod(name, type);
+                method.setAccessible(true);
+                return method;
+            } catch (NoSuchMethodException ignored) {
+                // keep walking up
+            }
+        }
+        throw new NoSuchMethodException(msgClass.getName() + "#" + name + "(" + type + ")");
     }
 }

@@ -44,8 +44,7 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 | 接收撤回 | `l51.u.c(String, long, com.tencent.mm.modelbase.p0, String, String, String)`，唯一引用 `doRevokeMsg xmlSrvMsgId=%d talker=%s isGet=%s` 的方法，唯一调用方是 `l51.u.p7`（sync 分发） |
 | 自己撤回 | `com.tencent.mm.modelsimple.d1.<init>(storage.e9, String, String)` + `onGYNetEnd(int,int,int,String,network.y0,byte[])` |
 
-拦截方式：跳过原方法体（删除消息行的就是这段代码）。`d1` 需要额外把 scene 队列收尾，
-否则 pending scene 永远不释放，`completeScene()` 就是补这一步。
+只处理**收到的撤回**。自己撤回的消息不做任何改动（照常替换成微信的提示）。
 
 ## 撤回提示怎么来的（1.1.0）
 
@@ -65,6 +64,11 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 正好调用 `Z0()` 与 `setType()`，把 content 和 type 钉死。
 
 降级：插入失败也照样挡写回（宁可没有提示也不丢消息），此时回落到 Toast；插入成功则不再弹窗。
+
+1.2.0 修正：`setMsgId/setType/n1/a1` 声明在 `e9 → ny0.q3 → hn.c8` 的祖父类里，而
+`XposedHelpers.findMethodExact` 只在传入的类上 `getDeclaredMethod`，于是全部抛
+`NoSuchMethodError`，副本保留了原 msgId，插入被主键冲突挡回 -1；同时 `Ic` 的 -1 被当成成功，
+所以既没有提示也没有 Toast。现在按继承链逐级查找，并且把 `id <= 0` 当作失败去试下一个插入方法。
 `c()` 返回后若发现该行已被别的分支删除，会用 `E3` 取到的那份副本补回去。
 
 ## 安装
