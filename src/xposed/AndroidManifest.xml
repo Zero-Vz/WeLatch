@@ -18,7 +18,7 @@
           package installs fine, and the module never appears in the manager.
         -->
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="微信防撤回：拦截收到的撤回和自己发出的撤回，保留原消息。" />
+        <meta-data android:name="xposeddescription" android:value="微信防撤回：别人撤回的消息保留下来，并在聊天里提示「撤回了一条消息（已保留）」。自己撤回的行为不变。" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <!-- Pre-selects the scope, so the module is usable without hunting for WeChat in the
              list. Without it the manager shows an empty recommended list. -->
