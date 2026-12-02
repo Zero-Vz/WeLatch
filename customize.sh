@@ -62,6 +62,11 @@ if [ -d "$APP_DIR" ]; then
   # Drop leftovers from the retired Pine engine so diagnostics stay unambiguous.
   rm -f "$RUNTIME/native/libpine.so" 2>/dev/null
   rm -f "$RUNTIME/diag.log" 2>/dev/null
+  # Stamp the install: without it there is no way to tell "the host never restarted since the
+  # install" apart from "the payload ran and failed".
+  VER=$(awk -F= '$1=="version"{print $2}' "$MODPATH/module.prop")
+  printf 'version=%s\ninstalled_at=%s\n' "$VER" "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" \
+    > "$RUNTIME/installed.txt"
   [ -n "$OWNER" ] && chown -R "$OWNER" "$RUNTIME" 2>/dev/null
   chmod -R 0700 "$RUNTIME" 2>/dev/null
   # Owner-writable shared objects are rejected by the Android linker, so strip the

@@ -1,4 +1,18 @@
 #!/system/bin/sh
+# Everything below reads files under /data/data/<pkg>/files, a 0700 dir owned by the host app.
+# A plain adb/terminal shell (uid 2000) cannot even stat it, which used to look exactly like a
+# payload that never ran. Re-exec through su instead of reporting "no such file".
+if [ "$(id -u 2>/dev/null)" != "0" ] && [ -z "$WELATCH_ELEVATED" ]; then
+  if command -v su >/dev/null 2>&1; then
+    if WELATCH_ELEVATED=1 su -c "WELATCH_ELEVATED=1 sh '$0' $*" >/tmp/welatch-cfg.$$ 2>&1; then
+      cat /tmp/welatch-cfg.$$
+      rm -f /tmp/welatch-cfg.$$
+      exit 0
+    fi
+    rm -f /tmp/welatch-cfg.$$
+  fi
+  echo "! not root and su unavailable - status lives in the host app's private dir" >&2
+fi
 STATE=/data/adb/welatch
 mkdir -p "$STATE"
 [ -f "$STATE/config" ] || printf 'target=com.tencent.mm\nanti_recall=1\nrecall_style=dim\n' > "$STATE/config"
@@ -117,12 +131,20 @@ case "$1" in
       exit 0
     fi
     echo "runtime=$RUNTIME"
+    echo "=== install stamp ==="
+    cat "$RUNTIME/installed.txt" 2>/dev/null || echo "(missing - runtime copy predates 0.7.0)"
     echo "=== status ==="
     if [ -r "$RUNTIME/status.json" ]; then
       cat "$RUNTIME/status.json"
     else
       echo "(not written yet - the host has not started since the last install)"
     fi
+    # Subprocesses (":push" and friends) keep their own file so they cannot clobber the main one.
+    for f in "$RUNTIME"/status-*.json; do
+      [ -f "$f" ] || continue
+      echo "--- $(basename "$f")"
+      cat "$f"
+    done
     echo "=== key loader lines ==="
     if [ -r "$RUNTIME/diag.log" ]; then
       FOUND=$(grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' "$RUNTIME/diag.log" | tail -20)

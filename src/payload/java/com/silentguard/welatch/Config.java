@@ -49,15 +49,23 @@ final class Config {
         return cachedStyle;
     }
 
+    private static volatile String cachedDataDir = null;
+
     static String getDataDir() {
+        String cached = cachedDataDir;
+        if (cached != null) return cached;
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object app = at.getMethod("currentApplication").invoke(null);
             Object info = app.getClass().getMethod("getApplicationInfo").invoke(app);
             java.lang.reflect.Field field = info.getClass().getField("dataDir");
-            return (String) field.get(info);
+            String dir = (String) field.get(info);
+            if (dir != null && !dir.isEmpty()) {
+                cachedDataDir = dir;
+                return dir;
+            }
         } catch (Throwable ignored) {
-            return "/data/data/com.tencent.mm";
         }
+        return "/data/data/com.tencent.mm";
     }
 }

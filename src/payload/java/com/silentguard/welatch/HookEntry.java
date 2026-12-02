@@ -3,6 +3,7 @@ package com.silentguard.welatch;
 import android.app.Application;
 
 import com.silentguard.welatch.bridge.HookBridge;
+import com.silentguard.welatch.bridge.HookLog;
 
 /**
  * Payload entry called by the Zygisk loader after LSPlant is initialized and the HookBridge
@@ -14,6 +15,12 @@ public final class HookEntry {
 
     /** Called from native code before the app class loader exists. */
     public static void bootstrap(ClassLoader loader) {
+        HookLog.setSink(new HookLog.Sink() {
+            @Override
+            public void onError(String message) {
+                Status.error(message);
+            }
+        });
         Status.markPayloadReached();
         try {
             HookBridge.hook(Application.class.getDeclaredMethod("onCreate"),
@@ -23,6 +30,8 @@ public final class HookEntry {
                             Object app = param.thisObject;
                             if (app instanceof android.content.Context) {
                                 RecallNotifier.init((android.content.Context) app);
+                                Status.setProcess(((android.content.Context) app)
+                                        .getApplicationInfo().processName);
                             }
                             install(app != null ? app.getClass().getClassLoader() : null);
                         }

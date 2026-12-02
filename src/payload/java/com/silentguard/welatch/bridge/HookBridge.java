@@ -84,19 +84,33 @@ public final class HookBridge {
         /** LSPlant-required signature: public Object callback(Object[] args). */
         @SuppressWarnings("unused")
         public Object callback(Object[] rawArgs) {
+            Object[] all = rawArgs == null ? new Object[0] : rawArgs;
             boolean isStatic = member instanceof Method
                     && Modifier.isStatic(((Method) member).getModifiers());
-            Object receiver = isStatic ? null : (rawArgs.length > 0 ? rawArgs[0] : null);
-            Object[] args = isStatic ? rawArgs : Arrays.copyOfRange(rawArgs, 1, rawArgs.length);
+            Object receiver = isStatic ? null : (all.length > 0 ? all[0] : null);
+            Object[] args = isStatic ? all : Arrays.copyOfRange(all, 1, all.length);
             Param param = new Param(member, receiver, args);
             try {
                 callback.before(param);
-                if (!param.skipOriginal && param.throwable == null) {
+            } catch (Throwable t) {
+                // A hook callback must never throw into the host: a foreign exception escaping
+                // WeChat's revoke handler aborts work the app still expects. Log it, drop any
+                // half-applied skip, and let the original body run.
+                HookLog.error("before " + describe() + ": " + t);
+                param.skipOriginal = false;
+            }
+            if (!param.skipOriginal && param.throwable == null) {
+                try {
                     param.result = invokeOriginal(receiver, args);
+                } catch (Throwable t) {
+                    // The original method's own failure belongs to the host, not to us.
+                    param.throwable = t;
                 }
+            }
+            try {
                 callback.after(param);
             } catch (Throwable t) {
-                if (param.throwable == null) param.throwable = t;
+                HookLog.error("after " + describe() + ": " + t);
             }
             if (param.throwable != null) {
                 if (param.throwable instanceof RuntimeException) throw (RuntimeException) param.throwable;
@@ -104,6 +118,10 @@ public final class HookBridge {
                 throw new RuntimeException(param.throwable);
             }
             return param.result;
+        }
+
+        private String describe() {
+            return member.getDeclaringClass().getName() + "." + member.getName();
         }
 
         Object invokeOriginal(Object receiver, Object[] args) {
