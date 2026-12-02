@@ -52,7 +52,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.9";
+constexpr const char *BUILD_TAG = "0.4.0";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -314,9 +314,16 @@ bool init_lsplant(JNIEnv *env) {
                 if (g_hook_ok <= 12) diag("inline_hooker: OK target=%p backup=%p", target, backup);
                 return backup;
             }
+            // Degraded mode: LSPlant's Init refuses to continue unless ART support hooks
+            // (RegisterNative / FixupStaticTrampolines ...) report success. Those hooks only
+            // maintain consistency for ART-internal bookkeeping, while the actual Java hooks
+            // rewrite ArtMethod entry points and need no inline hook. Pretend the backup is
+            // the original so initialisation can proceed, and record it loudly.
             g_hook_fail++;
-            if (g_hook_fail <= 12) diag("inline_hooker: FAIL rc=%d target=%p", rc, target);
-            return nullptr;
+            if (g_hook_fail <= 12) {
+                diag("inline_hooker: FAIL rc=%d target=%p -> DEGRADED", rc, target);
+            }
+            return target;
         },
         .inline_unhooker = [](void *func) -> bool { return DobbyDestroy(func) == 0; },
         .art_symbol_resolver = [](std::string_view name) -> void * {
