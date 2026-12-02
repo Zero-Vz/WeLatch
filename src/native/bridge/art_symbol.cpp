@@ -147,6 +147,14 @@ bool ArtSymbol::init() {
     return true;
 }
 
+void ArtSymbol::stats(int &total, int &art) const {
+    total = (int)g_symbols.size();
+    art = 0;
+    for (const auto &kv : g_symbols) {
+        if (kv.first.rfind("_ZN3art", 0) == 0) art++;
+    }
+}
+
 void *ArtSymbol::resolve(std::string_view name, bool prefix) const {
     if (!ready_) return nullptr;
     if (!prefix) {

@@ -4,6 +4,9 @@
 
 #include <cerrno>
 #include <cstdarg>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 #include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
@@ -49,7 +52,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.3.6";
+constexpr const char *BUILD_TAG = "0.3.7";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -105,6 +108,80 @@ bool jstring_equals(JNIEnv *env, jstring value, const char *expected) {
     return eq;
 }
 
+// ── GetMethodShorty shim ─────────────────────────────────────────────────────
+// ART builds export this symbol with internal linkage (_ZN3artL...), so it is absent from
+// libart.so's .dynsym on release ROMs and LSPlant's Init gives up. LSPlant only uses the
+// value to build a hooker prototype from the type *kinds* (V/Z/B/C/S/I/J/F/D/L), which we
+// can derive from the reflected Method we are about to hook.
+std::mutex g_shorty_mutex;
+std::unordered_map<jmethodID, std::string> g_shorty_by_method;
+
+char shorty_kind(JNIEnv *env, jobject clazz, jmethodID is_prim, jmethodID get_name) {
+    if (!clazz) return 'L';
+    if (env->CallBooleanMethod(clazz, is_prim)) {
+        auto name = (jstring)env->CallObjectMethod(clazz, get_name);
+        const char *chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+        char kind = 'L';
+        if (chars) {
+            const char *n = chars;
+            if (!strcmp(n, "void")) kind = 'V';
+            else if (!strcmp(n, "boolean")) kind = 'Z';
+            else if (!strcmp(n, "byte")) kind = 'B';
+            else if (!strcmp(n, "char")) kind = 'C';
+            else if (!strcmp(n, "short")) kind = 'S';
+            else if (!strcmp(n, "int")) kind = 'I';
+            else if (!strcmp(n, "long")) kind = 'J';
+            else if (!strcmp(n, "float")) kind = 'F';
+            else if (!strcmp(n, "double")) kind = 'D';
+            env->ReleaseStringUTFChars(name, chars);
+        }
+        if (name) env->DeleteLocalRef(name);
+        return kind;
+    }
+    return 'L';
+}
+
+void remember_shorty(JNIEnv *env, jobject method) {
+    jmethodID mid = env->FromReflectedMethod(method);
+    if (!mid) return;
+    jclass method_cls = env->FindClass("java/lang/reflect/Method");
+    jclass class_cls = env->FindClass("java/lang/Class");
+    if (!method_cls || !class_cls) return;
+    jmethodID get_return = env->GetMethodID(method_cls, "getReturnType", "()Ljava/lang/Class;");
+    jmethodID get_params = env->GetMethodID(method_cls, "getParameterTypes", "()[Ljava/lang/Class;");
+    jmethodID is_prim = env->GetMethodID(class_cls, "isPrimitive", "()Z");
+    jmethodID get_name = env->GetMethodID(class_cls, "getName", "()Ljava/lang/String;");
+    if (!get_return || !get_params || !is_prim || !get_name) return;
+
+    std::string shorty;
+    jobject ret = env->CallObjectMethod(method, get_return);
+    shorty.push_back(shorty_kind(env, ret, is_prim, get_name));
+    if (ret) env->DeleteLocalRef(ret);
+
+    auto params = (jobjectArray)env->CallObjectMethod(method, get_params);
+    jsize count = params ? env->GetArrayLength(params) : 0;
+    for (jsize i = 0; i < count; i++) {
+        jobject p = env->GetObjectArrayElement(params, i);
+        shorty.push_back(shorty_kind(env, p, is_prim, get_name));
+        if (p) env->DeleteLocalRef(p);
+    }
+    if (params) env->DeleteLocalRef(params);
+
+    std::lock_guard<std::mutex> guard(g_shorty_mutex);
+    g_shorty_by_method[mid] = std::move(shorty);
+}
+
+const char *welatch_get_method_shorty(JNIEnv *, jmethodID mid) {
+    std::lock_guard<std::mutex> guard(g_shorty_mutex);
+    auto it = g_shorty_by_method.find(mid);
+    return it == g_shorty_by_method.end() ? nullptr : it->second.c_str();
+}
+
+bool is_shorty_symbol(std::string_view name) {
+    return name.rfind("_ZN3artL15GetMethodShorty", 0) == 0 ||
+           name.rfind("_ZN3art15GetMethodShorty", 0) == 0;
+}
+
 // ── Runtime resolution of the LSPlant engine ─────────────────────────────────
 // liblsplant.so is intentionally NOT a link-time dependency: Zygisk can load this module
 // from a path where DT_NEEDED entries fail to resolve, and such a failure is silent.
@@ -126,6 +203,8 @@ LsplantDeoptFn g_lsplant_deopt = nullptr;
 // static Method nativeHook(Executable target, Object hooker, Method callback)
 static jobject jni_hook(JNIEnv *env, jclass, jobject target, jobject hooker, jobject callback) {
     if (!g_lsplant_hook) return nullptr;
+    // LSPlant will ask for the target's shorty while building the hooker stub.
+    remember_shorty(env, target);
     jobject backup = g_lsplant_hook(env, target, hooker, callback);
     if (!env->ExceptionCheck() && backup) return env->NewLocalRef(backup);
     return nullptr;
@@ -195,6 +274,19 @@ bool init_lsplant(JNIEnv *env) {
         diag("init_lsplant: ART symbol resolution failed");
         return false;
     }
+    int sym_total = 0, sym_art = 0;
+    welatch::ArtSymbol::instance().stats(sym_total, sym_art);
+    diag("init_lsplant: art symbols total=%d art_ns=%d", sym_total, sym_art);
+    const char *probes[] = {
+            "_ZN3art9ArtMethod24ThrowInvocationTimeErrorEv",
+            "_ZN3art6mirror5Class11GetClassDefEv",
+            "_ZN3art11ClassLinker27SetEntryPointsToInterpreterEPNS_9ArtMethodE",
+            "_ZN3art15instrumentation15Instrumentation21InitializeMethodsCodeEPNS_9ArtMethodEPKv",
+    };
+    for (const char *probe : probes) {
+        diag("init_lsplant: probe %s -> %d", probe,
+             welatch::ArtSymbol::instance().resolve(probe, false) != nullptr);
+    }
     lsplant::InitInfo info{
         .inline_hooker = [](void *target, void *hooker) -> void * {
             void *backup = nullptr;
@@ -204,11 +296,18 @@ bool init_lsplant(JNIEnv *env) {
         },
         .inline_unhooker = [](void *func) -> bool { return DobbyDestroy(func) == 0; },
         .art_symbol_resolver = [](std::string_view name) -> void * {
+            if (is_shorty_symbol(name)) {
+                g_res_ok++;
+                return reinterpret_cast<void *>(&welatch_get_method_shorty);
+            }
             void *p = welatch::ArtSymbol::instance().resolve(name, false);
             record_resolution(name, p != nullptr, false);
             return p;
         },
         .art_symbol_prefix_resolver = [](std::string_view name) -> void * {
+            if (is_shorty_symbol(name)) {
+                return reinterpret_cast<void *>(&welatch_get_method_shorty);
+            }
             void *p = welatch::ArtSymbol::instance().resolve(name, true);
             record_resolution(name, p != nullptr, true);
             return p;

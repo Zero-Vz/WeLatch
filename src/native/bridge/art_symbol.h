@@ -13,6 +13,8 @@ public:
 
     bool init();
     void *resolve(std::string_view name, bool prefix) const;
+    // Diagnostics: how many symbols were parsed, and how many live in the art:: namespace.
+    void stats(int &total, int &art) const;
 
 private:
     ArtSymbol() = default;
