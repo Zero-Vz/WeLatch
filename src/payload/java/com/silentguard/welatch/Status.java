@@ -8,6 +8,9 @@ import java.nio.file.Files;
 final class Status {
     private static volatile long blocked = 0L;
     private static volatile long lastBlockAt = 0L;
+    private static volatile long entryCalls = 0L;
+    private static volatile long selfCalls = 0L;
+    private static volatile String lastEvent = "";
     private static volatile boolean entryHooked = false;
     private static volatile boolean selfHooked = false;
     private static volatile boolean payloadReached = false;
@@ -17,6 +20,23 @@ final class Status {
     static void markEntry(boolean ok) { entryHooked = ok; flush(); }
     static void markSelf(boolean ok) { selfHooked = ok; flush(); }
     static void error(String message) { lastError = String.valueOf(message); flush(); }
+
+    /**
+     * Records that the receive-revoke target was entered, before any guard can return early.
+     * A hook that never fires and a hook that fires but bails out look identical from the
+     * outside otherwise, and only this counter tells them apart.
+     */
+    static void markEntryCall(String talker) {
+        entryCalls++;
+        lastEvent = "recv " + talker;
+        flush();
+    }
+
+    static void markSelfCall(int errType, int errCode, boolean tracked) {
+        selfCalls++;
+        lastEvent = "self err=" + errType + "/" + errCode + (tracked ? " tracked" : " untracked");
+        flush();
+    }
 
     static void blocked() {
         blocked++;
@@ -36,6 +56,9 @@ final class Status {
                     ",\"recallStyle\":\"" + Config.style() + "\"" +
                     ",\"blockedCount\":" + blocked +
                     ",\"lastBlockAt\":" + lastBlockAt +
+                    ",\"entryCalls\":" + entryCalls +
+                    ",\"selfCalls\":" + selfCalls +
+                    ",\"lastEvent\":\"" + escape(lastEvent) + "\"" +
                     ",\"updatedAt\":" + System.currentTimeMillis() +
                     ",\"lastError\":\"" + escape(lastError) + "\"}\n";
             Files.write(new File(dir, "status.json").toPath(), json.getBytes(StandardCharsets.UTF_8));

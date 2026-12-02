@@ -73,7 +73,7 @@ case "$1" in
     if [ -n "$SO_MTIME" ] && [ -n "$UP_SEC" ] && [ -n "$NOW" ]; then
       BOOTED=$((NOW - UP_SEC))
       if [ "$SO_MTIME" -gt "$BOOTED" ]; then
-        echo "REBOOT REQUIRED: loader .so is newer than the current boot"
+        echo "NOTE: zygisk .so on disk is newer than the current boot (only a native change needs a reboot)"
       else
         echo "loader .so is older than the current boot (active)"
       fi
@@ -102,8 +102,18 @@ case "$1" in
     echo "=== runtime native ==="
     ls -l "/data/data/$TARGET/files/welatch/native" 2>/dev/null
     ;;
+  brief)
+    TARGET=$(awk -F= '$1=="target"{print $2}' "$STATE/config")
+    [ -n "$TARGET" ] || TARGET=com.tencent.mm
+    echo "=== status ==="
+    cat "/data/data/$TARGET/files/welatch/status.json" 2>/dev/null || echo "(no status.json)"
+    echo "=== key loader lines ==="
+    grep -E '^(build=|postAppSpecialize|load_payload: (dlopen|DEX|FAIL|lsplant)|init_lsplant: (OK|FAILED|aborting)|nativeHook|inline_hooker|register_bridge|resolve_fuzzy)' \
+      "/data/data/$TARGET/files/welatch/diag.log" 2>/dev/null | tail -20 ||
+      echo "(no diag.log)"
+    ;;
   *)
-    echo "usage: $0 {get|set 0|1|style dim|icon|text|status|target|restart|diag}" >&2
+    echo "usage: $0 {get|set 0|1|style dim|icon|text|status|brief|target|restart|diag}" >&2
     exit 64
     ;;
 esac

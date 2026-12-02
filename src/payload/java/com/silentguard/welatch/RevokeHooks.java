@@ -42,9 +42,10 @@ final class RevokeHooks {
                     new HookBridge.Callback() {
                         @Override
                         public void before(HookBridge.Param param) {
-                            if (!Config.enabled()) return;
                             String talker = (String) param.args[0];
                             long serverId = (Long) param.args[1];
+                            Status.markEntryCall(talker + "/" + serverId);
+                            if (!Config.enabled()) return;
                             RecallNotifier.onBlocked();
                             Status.blocked();
                             // Skip WeChat's revoke body: the original message row stays intact.
@@ -90,11 +91,12 @@ final class RevokeHooks {
                     new HookBridge.Callback() {
                         @Override
                         public void before(HookBridge.Param param) {
-                            if (!Config.enabled()) return;
                             int errType = (Integer) param.args[0];
                             int errCode = (Integer) param.args[1];
-                            if (errType != 0 || errCode != 0) return;
                             MsgRef ref = pending.remove(param.thisObject);
+                            Status.markSelfCall(errType, errCode, ref != null);
+                            if (!Config.enabled()) return;
+                            if (errType != 0 || errCode != 0) return;
                             if (ref == null) return;
                             try {
                                 completeScene(param.thisObject, errType, errCode, (String) param.args[3]);
