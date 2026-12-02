@@ -90,7 +90,8 @@ jobs:
             -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_SCAN_FOR_MODULES=ON \
-            -DLSPLANT_BUILD_SHARED=ON
+            -DLSPLANT_BUILD_SHARED=ON \
+            -DDEBUG_SYMBOLS_PATH=/tmp/lsplant-build/symbols
           "$CMAKE" --build /tmp/lsplant-build --target lsplant --parallel 2
           cp /tmp/lsplant-src/lsplant/src/main/jni/include/lsplant.hpp src/native/lsplant/
           LSPLANT_SO=$(find /tmp/lsplant-build -name 'liblsplant.so' | head -1)
