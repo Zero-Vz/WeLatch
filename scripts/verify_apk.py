@@ -129,6 +129,8 @@ def main(path):
         problems.append("xposedmodule meta-data is not inside <application> (ApplicationInfo.metaData would be empty)")
     if "xposedminversion" not in meta:
         problems.append("xposedminversion meta-data missing")
+    if "xposedscope" not in meta:
+        problems.append("xposedscope meta-data missing (the manager's recommended list stays empty)")
     stray = [c["name"] for c in manifest["children"] if c["name"] == "meta-data"]
     if stray:
         problems.append("meta-data declared at <manifest> level: " + str(stray))

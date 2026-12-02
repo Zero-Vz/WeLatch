@@ -12,21 +12,21 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * Revoke targets for WeChat 8.0.79_3182 Play, verified against the shipped DEX with a custom
- * parser (not guessed):
+ * Revoke targets for WeChat 8.0.79_3182 Play, verified against the shipped DEX:
  *
- *   Ll51/u;->c(Ljava/lang/String;JLcom/tencent/mm/modelbase/p0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
- *       - instance, returns void
- *       - the only method in the whole app referencing "doRevokeMsg xmlSrvMsgId=%d talker=%s isGet=%s"
- *       - its only caller is Ll51/u;->p7(String, Map, p0), the sync-command dispatcher
- *       => received-revoke entry.
+ *   Ll51/u;->c(String talker, long msgSvrId, modelbase.p0, String, String, String)V
+ *       received revoke. It loads the row with f9.E3(talker, svrId), rebuilds it as a type-10000
+ *       tip (Z0 / setType) and persists that through f9.ee(msgId, tip, true).
  *
- *   Lcom/tencent/mm/modelsimple/d1;-><init>(Lcom/tencent/mm/storage/e9;Ljava/lang/String;Ljava/lang/String;)V
- *   Lcom/tencent/mm/modelsimple/d1;->onGYNetEnd(IIILjava/lang/String;Lcom/tencent/mm/network/y0;[B)V
- *       => the self-revoke network scene.
+ *   Lcom/tencent/mm/modelsimple/d1;-><init>(storage.e9, String, String)V
+ *   Lcom/tencent/mm/modelsimple/d1;->onGYNetEnd(IIILjava/lang/String;network.y0;[B)V
+ *       own revoke.
  *
- * Blocking is done by skipping the original body, which is what deletes the message row. The
- * earlier Zygisk build skipped the same bodies; only the hooking engine changed.
+ * Strategy: instead of suppressing c() entirely (which kept the message but had no way to
+ * produce a tip), the single row-update call is blocked, so the row keeps its content, and a
+ * copy of the tip WeChat itself composed - name included - is inserted as a new system message
+ * with the "（已保留）" suffix. Blocking one call is also less invasive than skipping a whole
+ * handler.
  */
 final class RevokeHooks {
 
@@ -39,22 +39,102 @@ final class RevokeHooks {
     private static final String MSG_INFO_CLASS = "com.tencent.mm.storage.e9";
     private static final String NET_SCENE_RESP_CLASS = "com.tencent.mm.network.y0";
 
-    /**
-     * Scene instance -> true, for scenes this module created. Identity tracking is used because
-     * 8.0.79's storage.e9 has no talker()/msgId() accessor (all 119 methods were enumerated), so
-     * reading the message back out of the scene is not possible - and not needed.
-     */
-    private static final Map<Object, Boolean> PENDING =
-            Collections.synchronizedMap(new WeakHashMap<Object, Boolean>());
+    private static final String SELF_TIP = "你撤回了一条消息（已保留）";
+    private static final String FALLBACK_TIP = "撤回了一条消息（已保留）";
+
+    /** The row c() is about to replace, captured between E3 and the update call. */
+    private static final ThreadLocal<Object> PENDING_ROW = new ThreadLocal<Object>();
+
+    private static volatile long blockedMsgId = 0L;
+
+    /** Own-revoke scenes by identity; reading talker/message back out of the scene is impossible. */
+    private static final Map<Object, Object> PENDING =
+            Collections.synchronizedMap(new WeakHashMap<Object, Object>());
 
     private RevokeHooks() {}
 
     static void install(ClassLoader cl) {
+        MsgStore.bind(cl);
+        installStorageHooks(cl);
         installReceive(cl);
         installSelf(cl);
     }
 
-    /** "Someone else's message was recalled" path. */
+    /** E3 hands us the storage instance and the untouched row; ee is what rewrites the row. */
+    private static void installStorageHooks(ClassLoader cl) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    MsgStore.STORE_CLASS, cl, "E3", String.class, long.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            Object msg = param.getResult();
+                            if (msg == null) return;
+                            MsgStore.onFetched(param.thisObject, msg);
+                            PENDING_ROW.set(msg);
+                        }
+                    });
+            XposedBridge.log("[WeLatch] storage fetch hook ok");
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] storage fetch hook FAILED: " + t);
+        }
+
+        try {
+            Class<?> msgClass = XposedHelpers.findClass(MsgStore.MSG_CLASS, cl);
+            XposedHelpers.findAndHookMethod(
+                    MsgStore.STORE_CLASS, cl, "ee",
+                    long.class, msgClass, boolean.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            onUpdate(param);
+                        }
+                    });
+            XposedBridge.log("[WeLatch] update hook ok");
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] update hook FAILED: " + t);
+        }
+    }
+
+    /**
+     * Intercepts the write that turns a kept message into a revoke tip. The row is left alone and
+     * a copy of WeChat's own tip text is inserted instead, so the conversation shows both the
+     * original message and "…撤回了一条消息（已保留）".
+     */
+    private static void onUpdate(XC_MethodHook.MethodHookParam param) {
+        try {
+            Object msg = param.args[1];
+            if (!MsgStore.isRevokeTip(msg)) return;
+
+            long msgId = param.args[0] instanceof Long ? (Long) param.args[0] : 0L;
+            String tipText = MsgStore.contentOf(msg);
+            if (tipText == null) return;
+
+            boolean inserted = false;
+            try {
+                inserted = insertTip(msg, MsgStore.withSuffix(tipText));
+            } catch (Throwable t) {
+                XposedBridge.log("[WeLatch] tip insert failed: " + t);
+            }
+
+            // Block the update either way: losing the message is worse than missing the tip.
+            param.setResult(0);
+            blockedMsgId = msgId;
+            if (!inserted) Notice.show(FALLBACK_TIP);
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] update intercept failed: " + t);
+        }
+    }
+
+    private static boolean insertTip(Object source, String text) {
+        Object store = MsgStore.store();
+        if (store == null) throw new IllegalStateException("storage not captured");
+        long id = MsgStore.insert(store, MsgStore.buildTip(source, text));
+        XposedBridge.log("[WeLatch] tip inserted id=" + id + " text=" + text);
+        return true;
+    }
+
+    /** Received revoke: no longer suppressed; the update hook does the work. */
     private static void installReceive(ClassLoader cl) {
         try {
             final Class<?> request = XposedHelpers.findClass(REVOKE_ENTRY_REQ_CLASS, cl);
@@ -65,14 +145,13 @@ final class RevokeHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            Object talker = param.args[0];
-                            Object serverId = param.args[1];
-                            // Skipping the body keeps the message row: this method is what
-                            // rewrites/deletes it on a revoke notification.
-                            param.setResult(null);
-                            XposedBridge.log("[WeLatch] recv revoke blocked talker=" + talker
-                                    + " id=" + serverId);
-                            Notice.show("撤回了一条消息（已保留）");
+                            PENDING_ROW.remove();
+                        }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            verifyKept((String) param.args[0],
+                                    param.args[1] instanceof Long ? (Long) param.args[1] : 0L);
                         }
                     });
             XposedBridge.log("[WeLatch] receive hook ok");
@@ -81,7 +160,31 @@ final class RevokeHooks {
         }
     }
 
-    /** "My own message was recalled" path: the network scene deletes it locally after onGYNetEnd. */
+    /**
+     * If the row is gone after c() returns, another branch deleted it instead of updating it;
+     * put a copy back. Only runs when this module really did block an update, so a transient
+     * lookup failure cannot create duplicates.
+     */
+    private static void verifyKept(String talker, long serverId) {
+        Object store = MsgStore.store();
+        Object row = PENDING_ROW.get();
+        PENDING_ROW.remove();
+        if (store == null || row == null || talker == null || serverId == 0L) return;
+        if (blockedMsgId == 0L) return;
+
+        try {
+            Method find = XposedHelpers.findMethodExact(store.getClass(), "E3",
+                    String.class, long.class);
+            Object still = find.invoke(store, talker, serverId);
+            if (still != null) return;
+            long id = MsgStore.insert(store, MsgStore.duplicate(row));
+            XposedBridge.log("[WeLatch] row had been deleted, restored as id=" + id);
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] keep-check failed: " + t);
+        }
+    }
+
+    /** Own revoke: keep skipping the scene tail, but leave a tip behind. */
     private static void installSelf(ClassLoader cl) {
         try {
             final Class<?> msgInfo = XposedHelpers.findClass(MSG_INFO_CLASS, cl);
@@ -93,8 +196,8 @@ final class RevokeHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject != null) {
-                                PENDING.put(param.thisObject, Boolean.TRUE);
+                            if (param.thisObject != null && param.args[0] != null) {
+                                PENDING.put(param.thisObject, param.args[0]);
                             }
                         }
                     });
@@ -107,12 +210,9 @@ final class RevokeHooks {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             int errType = (Integer) param.args[0];
                             int errCode = (Integer) param.args[1];
-                            Boolean tracked = PENDING.remove(param.thisObject);
-                            if (tracked == null || errType != 0 || errCode != 0) {
-                                return;
-                            }
-                            // The skipped body also finishes the scene queue; without that the
-                            // pending scene entry stays forever, so replay just that part.
+                            Object source = PENDING.remove(param.thisObject);
+                            if (source == null || errType != 0 || errCode != 0) return;
+
                             try {
                                 completeScene(param.thisObject, errType, errCode,
                                         (String) param.args[3]);
@@ -122,8 +222,13 @@ final class RevokeHooks {
                                 return;
                             }
                             param.setResult(null);
-                            XposedBridge.log("[WeLatch] self revoke blocked");
-                            Notice.show("撤回了一条消息（已保留）");
+
+                            try {
+                                insertTip(source, SELF_TIP);
+                            } catch (Throwable t) {
+                                XposedBridge.log("[WeLatch] self tip failed: " + t);
+                                Notice.show(SELF_TIP);
+                            }
                         }
                     });
             XposedBridge.log("[WeLatch] self hook ok");

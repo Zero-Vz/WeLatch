@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.silentguard.welatch"
-    android:versionCode="1001"
-    android:versionName="1.0.1">
+    android:versionCode="1100"
+    android:versionName="1.1.0">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
 
@@ -20,5 +20,8 @@
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="微信防撤回：拦截收到的撤回和自己发出的撤回，保留原消息。" />
         <meta-data android:name="xposedminversion" android:value="82" />
+        <!-- Pre-selects the scope, so the module is usable without hunting for WeChat in the
+             list. Without it the manager shows an empty recommended list. -->
+        <meta-data android:name="xposedscope" android:value="com.tencent.mm" />
     </application>
 </manifest>
