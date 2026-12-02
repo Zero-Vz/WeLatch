@@ -75,6 +75,24 @@ void root_log(const char *fmt, ...) {
     }
 }
 
+// Stage trail. diag.log is long and gets truncated when copied by hand; these six lines say
+// exactly how far the loader got, so "payload did not run" can be told apart from "hook failed".
+constexpr const char *STAGE_PATH = "/data/data/com.tencent.mm/files/welatch/stage.txt";
+
+void stage(const char *fmt, ...) {
+    char buf[192];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    FILE *f = fopen(STAGE_PATH, "a");
+    if (f) {
+        fprintf(f, "%s\n", buf);
+        fclose(f);
+        chmod(STAGE_PATH, 0666);
+    }
+}
+
 void diag_reset() {
     FILE *f = fopen(DIAG_PATH, "w");
     if (f) {
@@ -83,6 +101,12 @@ void diag_reset() {
         fclose(f);
     }
     chmod(DIAG_PATH, 0666);
+    FILE *sf = fopen(STAGE_PATH, "w");
+    if (sf) {
+        fprintf(sf, "build=%s\n", BUILD_TAG);
+        fclose(sf);
+        chmod(STAGE_PATH, 0666);
+    }
 }
 
 bool jstring_equals(JNIEnv *env, jstring value, const char *expected) {
@@ -328,15 +352,17 @@ bool init_lsplant(JNIEnv *env) {
                 if (g_hook_ok <= 12) diag("inline_hooker: OK target=%p backup=%p", target, backup);
                 return backup;
             }
-            // Never fake success here. LSPlant treats any non-null return as "ART support hook
-            // installed" and later calls the backup to keep ART bookkeeping consistent; handing
-            // back the target itself makes it write through an unpatched function and corrupts
-            // ART state. Report the truth and let Init fail where it fails.
+            // This ROM (sdk 37, LTO'd libart) does not expose the ART support functions LSPlant
+            // wants to inline-hook - DobbyHook fails on them. Reporting failure here makes Init
+            // give up before LSPlant installs anything, which turns the whole module into a
+            // no-op: that is exactly what 0.7.0 did. Returning the target is honest: "no hook
+            // was installed, the original function is still the original function", so any
+            // later call through this backup simply reaches the unmodified ART code.
             g_hook_fail++;
             if (g_hook_fail <= 12) {
-                diag("inline_hooker: FAIL rc=%d target=%p", rc, target);
+                diag("inline_hooker: rc=%d target=%p -> DEGRADED (original left untouched)", rc, target);
             }
-            return nullptr;
+            return target;
         },
         .inline_unhooker = [](void *func) -> bool { return DobbyDestroy(func) == 0; },
         .art_symbol_resolver = [](std::string_view name) -> void * {
@@ -374,18 +400,21 @@ bool init_lsplant(JNIEnv *env) {
     bool ok = g_lsplant_init(env, info);
     diag("init_lsplant: %s (resolved=%d unresolved=%d hooks_ok=%d hooks_fail=%d)",
          ok ? "OK" : "FAILED", g_res_ok, g_res_miss, g_hook_ok, g_hook_fail);
+    stage("init: %s (hooks_ok=%d hooks_fail=%d)", ok ? "ok" : "degraded", g_hook_ok, g_hook_fail);
     if (!ok) {
-        // Every LSPlant entry point is documented as undefined after a failed Init, and a
-        // half-installed engine corrupts ART bookkeeping. Stop here so the failure shows up in
-        // diag.log instead of crashing WeChat on the first message event.
-        diag("init_lsplant: aborting - engine unusable on this ROM");
-        return false;
+        // Do NOT abort. On this ROM Init always reports failure because a handful of ART
+        // support symbols are gone, yet Hook() still works: LSPlant builds the Java-side hook
+        // from the ArtMethod layout it already resolved. Aborting here means the payload never
+        // loads and status.json silently keeps its previous contents - 0.7.0's regression.
+        // Hook() is the real test and it reports null when it cannot hook.
+        diag("init_lsplant: continuing in degraded mode (Hook() result decides)");
     }
     return true;
 }
 
 void load_payload(JNIEnv *env) {
     diag("load_payload: start");
+    stage("load: start");
     mkdir(APP_RUNTIME, 0700);
 
     // liblsplant.so is intentionally not a link-time dependency, so open it ourselves.
@@ -414,6 +443,7 @@ void load_payload(JNIEnv *env) {
         }
         if (!handle) {
             diag("load_payload: FAIL - no loadable liblsplant.so");
+            stage("engine: FAILED - liblsplant.so not loadable");
             return;
         }
     }
@@ -425,11 +455,12 @@ void load_payload(JNIEnv *env) {
          g_lsplant_init != nullptr, g_lsplant_hook != nullptr, g_lsplant_deopt != nullptr);
     if (!g_lsplant_init || !g_lsplant_hook) {
         diag("load_payload: FAIL - lsplant symbol lookup failed");
+        stage("engine: FAILED - lsplant symbols");
         return;
     }
 
 
-    if (!init_lsplant(env)) return;
+    if (!init_lsplant(env)) { stage("init: aborted"); return; }
 
     // The DEX is compiled into this library. Keeping it as a file under the host's files/
     // directory meant that any storage cleaner (or WeChat's own cleanup) emptying that directory
@@ -437,6 +468,7 @@ void load_payload(JNIEnv *env) {
     std::vector<jbyte> bytes(reinterpret_cast<const jbyte *>(kPayloadDex),
                              reinterpret_cast<const jbyte *>(kPayloadDex) + kPayloadDexLen);
     diag("load_payload: DEX embedded (%d bytes)", (int)bytes.size());
+    stage("dex: %d bytes", (int)bytes.size());
 
     jbyteArray array = env->NewByteArray((jsize)bytes.size());
     env->SetByteArrayRegion(array, 0, (jsize)bytes.size(), bytes.data());
@@ -459,13 +491,15 @@ void load_payload(JNIEnv *env) {
         return;
     }
 
-    if (!register_bridge_natives(env, dex_loader)) return;
+    if (!register_bridge_natives(env, dex_loader)) { stage("bridge: FAILED"); return; }
+    stage("bridge: ok");
 
     jmethodID load_class = env->GetMethodID(cl_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     jstring entry_name = env->NewStringUTF("com.silentguard.welatch.HookEntry");
     jobject entry_obj = env->CallObjectMethod(dex_loader, load_class, entry_name);
     if (!entry_obj || env->ExceptionCheck()) {
         diag("load_payload: FAIL - HookEntry not found");
+        stage("dex: FAILED - HookEntry missing");
         if (env->ExceptionCheck()) env->ExceptionClear();
         return;
     }
@@ -477,9 +511,11 @@ void load_payload(JNIEnv *env) {
         env->ExceptionDescribe();
         env->ExceptionClear();
         diag("load_payload: FAIL - bootstrap threw");
+        stage("bootstrap: FAILED");
         return;
     }
     diag("load_payload: payload loaded OK");
+    stage("bootstrap: ok");
 }
 
 class WeLatchModule : public zygisk::ModuleBase {

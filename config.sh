@@ -159,6 +159,8 @@ case "$1" in
     echo "=== deploy stamp ==="
     cat "$RT/deployed.txt" 2>/dev/null || cat "$RT/installed.txt" 2>/dev/null \
       || echo "(missing - runtime was not deployed by 0.8.0)"
+    echo "=== loader stages ==="
+    cat "$RT/stage.txt" 2>/dev/null || echo "(no stage.txt - loader never reached the payload)"
     echo "=== status ==="
     if [ -r "$RT/status.json" ]; then
       cat "$RT/status.json"
