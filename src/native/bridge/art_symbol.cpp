@@ -184,6 +184,16 @@ void *ArtSymbol::resolve_fuzzy(std::string_view name, std::string *matched) cons
     return (void *)(base_ + g_symbols.at(*best).offset);
 }
 
+void ArtSymbol::dump_matches(std::string_view needle, int limit,
+                             std::vector<std::string> &out) const {
+    int n = 0;
+    for (const auto &kv : g_symbols) {
+        if (kv.first.find(needle) == std::string::npos) continue;
+        out.push_back(kv.first);
+        if (++n >= limit) break;
+    }
+}
+
 void *ArtSymbol::resolve(std::string_view name, bool prefix) const {
     if (!ready_) return nullptr;
     if (!prefix) {

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
@@ -52,7 +53,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.4.1";
+constexpr const char *BUILD_TAG = "0.4.2";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -301,6 +302,14 @@ bool init_lsplant(JNIEnv *env) {
             "_ZN3art9ArtMethod16UnregisterNativeEv",
             "_ZN3art6mirror5Class11GetClassDefEv",
     };
+    for (const char *needle : {"RegisterNative", "SetEntryPoints", "QuickToInterpreter"}) {
+        std::vector<std::string> dump;
+        welatch::ArtSymbol::instance().dump_matches(needle, 6, dump);
+        for (const auto &name : dump) {
+            diag("init_lsplant: candidate[%s] %s", needle, name.c_str());
+        }
+        if (dump.empty()) diag("init_lsplant: candidate[%s] (none)", needle);
+    }
     for (const char *probe : probes) {
         std::string hit;
         void *addr = welatch::ArtSymbol::instance().resolve_fuzzy(probe, &hit);
