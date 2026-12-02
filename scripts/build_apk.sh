@@ -79,14 +79,25 @@ unzip -l "$OUT/unsigned.apk" | grep -q 'assets/xposed_init' || {
 "$ZIPALIGN" -p -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
 echo "== sign"
-KS="$ROOT/build/welatch.jks"
+# A fixed key: Android refuses to replace an installed package whose signature changed, and a
+# per-build keytool keystore made every update fail with INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+# This is a throwaway self-signed key for a personal module, not a distribution identity.
+KS="$ROOT/keystore/welatch.p12"
 if [ ! -f "$KS" ]; then
+  echo "keystore/welatch.p12 missing, generating a one-off key" >&2
+  KS="$ROOT/build/welatch.jks"
   keytool -genkeypair -keystore "$KS" -storepass welatch -keypass welatch \
     -alias welatch -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=WeLatch, OU=silentguard, O=silentguard, C=CN" >/dev/null 2>&1
 fi
-"$APKSIGNER" sign --ks "$KS" --ks-pass pass:welatch --key-pass pass:welatch \
+"$APKSIGNER" sign --ks "$KS" --ks-key-alias welatch \
+  --ks-pass pass:welatch --key-pass pass:welatch \
   --out "$ROOT/WeLatch.apk" "$OUT/aligned.apk"
 "$APKSIGNER" verify --print-certs "$ROOT/WeLatch.apk" | head -5
+
+echo "== verify"
+# A module whose xposed meta-data sits outside <application> installs fine and is invisible
+# in the manager; aapt2 does not warn. Fail the build instead of shipping that again.
+python3 "$ROOT/scripts/verify_apk.py" "$ROOT/WeLatch.apk"
 
 echo "== done: $ROOT/WeLatch.apk ($(stat -c %s "$ROOT/WeLatch.apk") bytes)"

@@ -55,3 +55,12 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
 4. 完全结束微信再打开。
 
 日志：`XposedBridge.log` 输出在 Vector 的日志页，标签 `[WeLatch]`。
+
+## 两个必须记住的坑
+
+1. **`<meta-data>` 必须在 `<application>` 内部**。写在 `<manifest>` 下作为兄弟节点时，
+   aapt2 不报错、APK 正常安装、`ApplicationInfo.metaData` 却是空的，
+   于是管理器里根本看不到这个模块（1.0.0 就是这样）。`scripts/verify_apk.py`
+   会解析编译后的二进制清单校验这一点，构建末尾会自动跑，不通过就失败。
+2. **签名密钥固定在 `keystore/welatch.p12`**（自签名、口令 `welatch`，个人模块用途）。
+   每次 CI 重新生成密钥会导致覆盖安装时报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。

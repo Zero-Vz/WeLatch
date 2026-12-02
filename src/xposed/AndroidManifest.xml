@@ -1,23 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.silentguard.welatch"
-    android:versionCode="1000"
-    android:versionName="1.0.0">
+    android:versionCode="1001"
+    android:versionName="1.0.1">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
 
     <application
         android:allowBackup="false"
         android:hasCode="true"
-        android:label="@string/app_name" />
+        android:label="@string/app_name">
 
-    <!--
-      Classic rovo89 Xposed API. Vector (the maintained LSPosed fork) states that modules
-      written against this API are unaffected by its libxposed 100 removal, and it handles
-      ART internals itself - including the stripped libart.so that LSPlant could not
-      initialise against on this ROM.
-    -->
-    <meta-data android:name="xposedmodule" android:value="true" />
-    <meta-data android:name="xposeddescription" android:value="微信防撤回：拦截收到的撤回和自己发出的撤回，保留原消息。" />
-    <meta-data android:name="xposedminversion" android:value="82" />
+        <!--
+          These three MUST stay inside <application>: the framework reads
+          ApplicationInfo.metaData, which only contains meta-data declared here.
+          Declared as siblings of <application> they are silently dropped, the
+          package installs fine, and the module never appears in the manager.
+        -->
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="微信防撤回：拦截收到的撤回和自己发出的撤回，保留原消息。" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+    </application>
 </manifest>
