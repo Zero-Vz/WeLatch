@@ -155,6 +155,35 @@ void ArtSymbol::stats(int &total, int &art) const {
     }
 }
 
+// Cut a mangled name right after its method-name segment: "_ZN3art11ClassLinker14Register-
+// NativeEPNS_6ThreadE..." -> "_ZN3art11ClassLinker14RegisterNativeE". Parameter encodings
+// change between ART versions; the name part stays stable.
+static std::string stable_prefix(std::string_view name) {
+    if (name.rfind("_Z", 0) != 0) return std::string(name);
+    auto pos = name.rfind('E');
+    if (pos == std::string_view::npos) return std::string(name);
+    return std::string(name.substr(0, pos + 1));
+}
+
+void *ArtSymbol::resolve_fuzzy(std::string_view name, std::string *matched) const {
+    if (!ready_) return nullptr;
+    if (auto exact = resolve(name, false)) {
+        if (matched) *matched = std::string(name);
+        return exact;
+    }
+    std::string prefix = stable_prefix(name);
+    if (prefix.size() < 8) prefix = std::string(name);
+    const std::string *best = nullptr;
+    for (const auto &kv : g_symbols) {
+        if (kv.first.rfind(prefix, 0) != 0) continue;
+        // Prefer the shortest match: closer to the requested overload.
+        if (!best || kv.first.size() < best->size()) best = &kv.first;
+    }
+    if (!best) return nullptr;
+    if (matched) *matched = *best;
+    return (void *)(base_ + g_symbols.at(*best).offset);
+}
+
 void *ArtSymbol::resolve(std::string_view name, bool prefix) const {
     if (!ready_) return nullptr;
     if (!prefix) {

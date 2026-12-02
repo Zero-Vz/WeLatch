@@ -15,6 +15,9 @@ public:
     void *resolve(std::string_view name, bool prefix) const;
     // Diagnostics: how many symbols were parsed, and how many live in the art:: namespace.
     void stats(int &total, int &art) const;
+    // Resolve by stable name prefix (mangled signatures change across ART versions, the
+    // name part does not). Returns the matched symbol name through `matched` when given.
+    void *resolve_fuzzy(std::string_view name, std::string *matched) const;
 
 private:
     ArtSymbol() = default;

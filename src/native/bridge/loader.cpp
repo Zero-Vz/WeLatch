@@ -52,7 +52,7 @@ void diag(const char *fmt, ...) {
     if (f) { fprintf(f, "%s\n", buf); fclose(f); }
 }
 
-constexpr const char *BUILD_TAG = "0.4.0";
+constexpr const char *BUILD_TAG = "0.4.1";
 constexpr const char *ENGINE = "LSPlant+Dobby";
 
 // Root-context breadcrumb log. onLoad/preAppSpecialize still run with elevated privileges,
@@ -262,6 +262,7 @@ int g_res_ok = 0;
 int g_res_miss = 0;
 int g_hook_ok = 0;
 int g_hook_fail = 0;
+int g_fuzzy_logged = 0;
 char g_miss_names[8][128];
 int g_miss_logged = 0;
 
@@ -301,8 +302,10 @@ bool init_lsplant(JNIEnv *env) {
             "_ZN3art6mirror5Class11GetClassDefEv",
     };
     for (const char *probe : probes) {
-        diag("init_lsplant: probe %s -> %d", probe,
-             welatch::ArtSymbol::instance().resolve(probe, false) != nullptr);
+        std::string hit;
+        void *addr = welatch::ArtSymbol::instance().resolve_fuzzy(probe, &hit);
+        diag("init_lsplant: probe %s -> %s", probe,
+             addr ? (hit == probe ? "exact" : hit.c_str()) : "MISSING");
     }
     lsplant::InitInfo info{
         .inline_hooker = [](void *target, void *hooker) -> void * {
@@ -331,7 +334,16 @@ bool init_lsplant(JNIEnv *env) {
                 g_res_ok++;
                 return reinterpret_cast<void *>(&welatch_get_method_shorty);
             }
-            void *p = welatch::ArtSymbol::instance().resolve(name, false);
+            // Exact first, then fall back to the stable name prefix: ART changes parameter
+            // encodings between releases, which breaks exact mangled lookups.
+            std::string matched;
+            void *p = welatch::ArtSymbol::instance().resolve_fuzzy(name, &matched);
+            if (p && matched != std::string(name)) {
+                if (g_fuzzy_logged < 10) {
+                    diag("resolve_fuzzy: %s -> %s", std::string(name).c_str(), matched.c_str());
+                    g_fuzzy_logged++;
+                }
+            }
             record_resolution(name, p != nullptr, false);
             return p;
         },
@@ -339,7 +351,8 @@ bool init_lsplant(JNIEnv *env) {
             if (is_shorty_symbol(name)) {
                 return reinterpret_cast<void *>(&welatch_get_method_shorty);
             }
-            void *p = welatch::ArtSymbol::instance().resolve(name, true);
+            std::string matched;
+            void *p = welatch::ArtSymbol::instance().resolve_fuzzy(name, &matched);
             record_resolution(name, p != nullptr, true);
             return p;
         },
