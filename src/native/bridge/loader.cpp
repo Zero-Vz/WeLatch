@@ -199,6 +199,41 @@ const char *welatch_get_method_shorty(JNIEnv *, jmethodID mid) {
     return it == g_shorty_by_method.end() ? nullptr : it->second.c_str();
 }
 
+// ── Shim for ART entry points this ROM no longer exports ─────────────────────
+// libart.so on this build is LTO'd and stripped: SetEntryPointsToInterpreter,
+// Instrumentation::GetOptimizedCodeFor, Runtime::SetJavaDebuggable and
+// art_quick_to_interpreter_bridge exist as machine code but have no symbol at all, so neither
+// dlsym nor .symtab can name them. LSPlant refuses to finish Init without them, and calling
+// Hook() on a half-initialised engine segfaults - that was the white screen.
+//
+// They are only used for deoptimization bookkeeping, and we never deoptimize: every method we
+// hook lives in the app's own dex, not in the boot image. A no-op with the right shape keeps
+// the engine's invariants and lets Init complete.
+void shim_set_entry_points_to_interpreter(void *, void *) {}
+void shim_set_java_debuggable(void *, signed char) {}
+void *shim_get_optimized_code_for(void *, void *) { return nullptr; }
+void shim_quick_to_interpreter_bridge() {}
+
+bool is_shimmed_symbol(std::string_view name, void **out) {
+    if (name.find("SetEntryPointsToInterpreter") != std::string_view::npos) {
+        *out = reinterpret_cast<void *>(&shim_set_entry_points_to_interpreter);
+        return true;
+    }
+    if (name.find("GetOptimizedCodeFor") != std::string_view::npos) {
+        *out = reinterpret_cast<void *>(&shim_get_optimized_code_for);
+        return true;
+    }
+    if (name.find("SetJavaDebuggable") != std::string_view::npos) {
+        *out = reinterpret_cast<void *>(&shim_set_java_debuggable);
+        return true;
+    }
+    if (name == "art_quick_to_interpreter_bridge") {
+        *out = reinterpret_cast<void *>(&shim_quick_to_interpreter_bridge);
+        return true;
+    }
+    return false;
+}
+
 bool is_shorty_symbol(std::string_view name) {
     return name.rfind("_ZN3artL15GetMethodShorty", 0) == 0 ||
            name.rfind("_ZN3art15GetMethodShorty", 0) == 0;
@@ -380,6 +415,12 @@ bool init_lsplant(JNIEnv *env) {
                     g_fuzzy_logged++;
                 }
             }
+            void *shim = nullptr;
+            if (!p && is_shimmed_symbol(name, &shim)) {
+                diag("resolve: SHIM %.*s", (int)name.size(), name.data());
+                g_res_ok++;
+                return shim;
+            }
             record_resolution(name, p != nullptr, false);
             return p;
         },
@@ -389,6 +430,11 @@ bool init_lsplant(JNIEnv *env) {
             }
             std::string matched;
             void *p = welatch::ArtSymbol::instance().resolve_fuzzy(name, &matched);
+            void *shim = nullptr;
+            if (!p && is_shimmed_symbol(name, &shim)) {
+                g_res_ok++;
+                return shim;
+            }
             record_resolution(name, p != nullptr, true);
             return p;
         },
@@ -400,15 +446,18 @@ bool init_lsplant(JNIEnv *env) {
     bool ok = g_lsplant_init(env, info);
     diag("init_lsplant: %s (resolved=%d unresolved=%d hooks_ok=%d hooks_fail=%d)",
          ok ? "OK" : "FAILED", g_res_ok, g_res_miss, g_hook_ok, g_hook_fail);
-    stage("init: %s (hooks_ok=%d hooks_fail=%d)", ok ? "ok" : "degraded", g_hook_ok, g_hook_fail);
+    stage("init: %s (resolved=%d unresolved=%d hooks_ok=%d hooks_fail=%d)",
+          ok ? "ok" : "failed", g_res_ok, g_res_miss, g_hook_ok, g_hook_fail);
     if (!ok) {
-        // Do NOT abort. On this ROM Init always reports failure because a handful of ART
-        // support symbols are gone, yet Hook() still works: LSPlant builds the Java-side hook
-        // from the ArtMethod layout it already resolved. Aborting here means the payload never
-        // loads and status.json silently keeps its previous contents - 0.7.0's regression.
-        // Hook() is the real test and it reports null when it cannot hook.
-        diag("init_lsplant: continuing in degraded mode (Hook() result decides)");
+        // Calling Hook() here is what produced the white-screen segfault: LSPlant's own docs
+        // say every entry point is undefined after a failed Init, and the canary confirmed it
+        // by dying inside lsplant::Hook. Refuse to load rather than take the host down; the
+        // module stays invisible and the reason is in diag.log / stage.txt.
+        diag("init_lsplant: FAILED - refusing to hook on a half-initialised engine");
+        stage("init: FAILED - not hooking");
+        return false;
     }
+    stage("init: ok");
     return true;
 }
 
