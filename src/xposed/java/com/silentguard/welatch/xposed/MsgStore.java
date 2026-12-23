@@ -8,69 +8,78 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * WeChat 8.0.79 message storage, mapped by reading the DEX instead of guessing names.
+ * Message storage access, mapped per WeChat build from its DEX (never guessed).
  *
- * e9 is MsgInfo. Its fields are obfuscated, but e9.A1(e9) is a clone helper that copies every
- * field through one getter/setter pair, which yields the exact list - and the order matches the
- * "msgId / msgSvrId / type / createTime / talker / flag / content" line that convertFrom() logs:
+ * Both known builds keep the same structure, only the obfuscated names move:
  *
- *   getMsgId -> setMsgId(long)   I0 -> n1(long) msgSvrId   getType -> setType(int)
- *   M0 -> r1(int) flag           C0 -> j1(int) status      getCreateTime -> a1(long)
- *   N0 -> s1(String) talker      j  -> Z0(String) content  A0 -> g1(String)
- *   J0 -> p1(String)             U0 -> v1(String)
+ *   8.0.79  revoke l51.u.c   storage com.tencent.mm.storage.f9   msg com.tencent.mm.storage.e9
+ *           fetch E3         update ee                           cleanup l51.r
+ *   8.0.80  revoke c61.t.c   storage com.tencent.mm.storage.g9   msg com.tencent.mm.storage.f9
+ *           fetch k4         update Nd                           cleanup c61.q
  *
- * "content" is pinned by l51.u.c(): right before persisting, it calls Z0(String) and setType(int)
- * on the message it is about to replace.
- *
- * f9 is the message table:
- *   E3(String talker, long svrId) -> e9     find one message; also the earliest point where a
- *                                          storage instance is available
- *   ee(long msgId, e9 msg, boolean) -> int  the row update that swaps the message for the tip -
- *                                          this is the call we block
- *   Ic / lb / hb / xc / Mc(e9)              insert paths, tried in order
+ * Names for 8.0.80 come from disassembling c61.t.c (k4 -> A1 -> set content/type -> Nd -> event)
+ * and from the clone helper f9.A1, whose getter/setter pairs reveal each field.
  */
 final class MsgStore {
-
-    static final String MSG_CLASS = "com.tencent.mm.storage.e9";
-    static final String STORE_CLASS = "com.tencent.mm.storage.f9";
 
     static final int TYPE_SYSTEM = 10000;
     private static final String SUFFIX = "（已保留）";
 
-    /** getter, setter, parameter type */
-    private static final Object[][] FIELDS = {
-            {"getMsgId", "setMsgId", long.class},
-            {"I0", "n1", long.class},           // msgSvrId
-            {"getType", "setType", int.class},
-            {"M0", "r1", int.class},            // flag
-            {"C0", "j1", int.class},            // status
-            {"getCreateTime", "a1", long.class},
-            {"N0", "s1", String.class},         // talker
-            {"j", "Z0", String.class},          // content
-            {"A0", "g1", String.class},
-            {"J0", "p1", String.class},
-            {"U0", "v1", String.class},
-    };
+    static final class Profile {
+        final String name;
+        final String revokeClass;
+        final String storageClass;
+        final String msgClass;
+        final String fetchMethod;
+        final String updateMethod;
+        final String cleanupClass;
+        final String[] insertMethods;
+        final String cloneMethod;
+        final String setCreateTime;
+        final String getTalker, setTalker;
+        final String getContent, setContent;
+        final String getSvrId, setSvrId;
 
-    /**
-     * Insert paths in the order they are tried. xc() comes first because it is the only one that
-     * also tells the UI: xc(msg) is WeChat's own processAddMsg path and compiles to
-     * zc(msg, false), which inserts the row and then calls doNotify() plus
-     * c1(new op3.l0(talker, "insert", msg, flag)) - the pair that makes a new message appear
-     * without waiting for a conversation reload. Ic/lb/Mc only write the table.
-     */
-    private static final String[] INSERT_METHODS = {"xc", "Ic", "lb", "Mc"};
-
-    private static volatile String lastInsertMethod = "";
-
-    static String lastInsertMethod() {
-        return lastInsertMethod;
+        Profile(String name, String revokeClass, String storageClass, String msgClass,
+                String fetchMethod, String updateMethod, String cleanupClass,
+                String[] insertMethods, String cloneMethod, String setCreateTime,
+                String getTalker, String setTalker,
+                String getContent, String setContent,
+                String getSvrId, String setSvrId) {
+            this.name = name;
+            this.revokeClass = revokeClass;
+            this.storageClass = storageClass;
+            this.msgClass = msgClass;
+            this.fetchMethod = fetchMethod;
+            this.updateMethod = updateMethod;
+            this.cleanupClass = cleanupClass;
+            this.insertMethods = insertMethods;
+            this.cloneMethod = cloneMethod;
+            this.setCreateTime = setCreateTime;
+            this.getTalker = getTalker;
+            this.setTalker = setTalker;
+            this.getContent = getContent;
+            this.setContent = setContent;
+            this.getSvrId = getSvrId;
+            this.setSvrId = setSvrId;
+        }
     }
 
+    private static final Profile P8080 = new Profile(
+            "8.0.80", "c61.t", "com.tencent.mm.storage.g9", "com.tencent.mm.storage.f9",
+            "k4", "Nd", "c61.q", new String[]{"Yb", "fc", "bc"}, "A1", "f1",
+            "P0", "t1", "j", "c1", "I0", "p1");
+
+    private static final Profile P8079 = new Profile(
+            "8.0.79", "l51.u", "com.tencent.mm.storage.f9", "com.tencent.mm.storage.e9",
+            "E3", "ee", "l51.r", new String[]{"xc", "Ic", "lb", "Mc"}, "A1", "a1",
+            "N0", "s1", "j", "Z0", "I0", "n1");
+
+    private static Profile profile;
     private static Class<?> msgClass;
     private static volatile Object store;
 
-    /** msgId -> the row instance, kept only so a vanished message can be rebuilt */
+    /** msgId -> the row instance, kept so a vanished message can be rebuilt */
     private static final Map<Long, Object> ROWS = new LinkedHashMap<Long, Object>(64, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Long, Object> eldest) {
@@ -80,16 +89,47 @@ final class MsgStore {
 
     private MsgStore() {}
 
+    static String revokeClass() { return profile.revokeClass; }
+    static String storageClass() { return profile.storageClass; }
+    static String fetchMethod() { return profile.fetchMethod; }
+    static String updateMethod() { return profile.updateMethod; }
+    static String cleanupClass() { return profile.cleanupClass; }
+    static String profileName() { return profile == null ? "?" : profile.name; }
+
     static void bind(ClassLoader cl) {
+        profile = null;
+        if (exists(cl, "c61.t")) {
+            profile = P8080;
+        } else if (exists(cl, "l51.u")) {
+            profile = P8079;
+        }
+        if (profile == null) {
+            XposedBridge.log("[WeLatch] no profile for this WeChat build");
+            return;
+        }
         try {
-            msgClass = XposedHelpers.findClass(MSG_CLASS, cl);
+            msgClass = XposedHelpers.findClass(profile.msgClass, cl);
         } catch (Throwable t) {
-            XposedBridge.log("[WeLatch] MsgInfo class missing: " + t);
+            XposedBridge.log("[WeLatch] MsgInfo class " + profile.msgClass + " missing: " + t);
+            return;
+        }
+        XposedBridge.log("[WeLatch] profile=" + profile.name
+                + " revoke=" + profile.revokeClass
+                + " storage=" + profile.storageClass
+                + " msg=" + profile.msgClass);
+    }
+
+    private static boolean exists(ClassLoader cl, String name) {
+        try {
+            XposedHelpers.findClass(name, cl);
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
     static boolean ready() {
-        return msgClass != null;
+        return profile != null && msgClass != null;
     }
 
     static Class<?> msgClass() {
@@ -100,7 +140,6 @@ final class MsgStore {
         return store;
     }
 
-    /** Called from the E3 hook: the message was just loaded, before any revoke mutates it. */
     static void onFetched(Object storage, Object msg) {
         store = storage;
         long id = msgIdOf(msg);
@@ -117,67 +156,33 @@ final class MsgStore {
     }
 
     static long msgIdOf(Object msg) {
-        try {
-            Object v = XposedHelpers.callMethod(msg, "getMsgId");
-            return v instanceof Long ? (Long) v : 0L;
-        } catch (Throwable t) {
-            return 0L;
-        }
+        Object v = invoke(msg, "getMsgId");
+        return v instanceof Long ? (Long) v : 0L;
     }
 
     static String talkerOf(Object msg) {
-        return callString(msg, "N0");
+        Object v = invoke(msg, profile.getTalker);
+        return v instanceof String ? (String) v : null;
     }
 
     static String contentOf(Object msg) {
-        return callString(msg, "j");
+        Object v = invoke(msg, profile.getContent);
+        return v instanceof String ? (String) v : null;
     }
 
     static int typeOf(Object msg) {
-        try {
-            Object v = XposedHelpers.callMethod(msg, "getType");
-            return v instanceof Integer ? (Integer) v : -1;
-        } catch (Throwable t) {
-            return -1;
-        }
+        Object v = invoke(msg, "getType");
+        return v instanceof Integer ? (Integer) v : -1;
     }
 
-    /**
-     * A revoke tip is recognised by its text, not by its type: the type is only set to 10000 a
-     * few instructions earlier in the same method, and hard-coding that value would silently
-     * stop blocking if this build uses a different system type - which would lose messages
-     * instead of merely missing the tip.
-     */
+    static long createTimeOf(Object msg) {
+        Object v = invoke(msg, "getCreateTime");
+        return v instanceof Long ? (Long) v : 0L;
+    }
+
     static boolean isRevokeTip(Object msg) {
         String content = contentOf(msg);
         return content != null && content.contains("撤回");
-    }
-
-    /** Copy of a message, new row id, everything else intact. */
-    static Object duplicate(Object source) {
-        Object copy = XposedHelpers.newInstance(msgClass);
-        for (Object[] field : FIELDS) {
-            try {
-                Object value = XposedHelpers.callMethod(source, (String) field[0]);
-                if (value == null) continue;
-                Method setter = findSetter((String) field[1], (Class<?>) field[2]);
-                setter.invoke(copy, value);
-            } catch (Throwable ignored) {
-                // A pair this build does not have is left at its default.
-            }
-        }
-        setLong(copy, "setMsgId", 0L);
-        return copy;
-    }
-
-    /** The tip row: duplicate of what WeChat built, as a fresh system message with our suffix. */
-    static Object buildTip(Object source, String text) {
-        Object tip = duplicate(source);
-        setLong(tip, "n1", 0L);            // msgSvrId: the tip is local, never synced
-        setLong(tip, "a1", System.currentTimeMillis());
-        setInt(tip, "setType", TYPE_SYSTEM);
-        setString(tip, "Z0", text);
-        return tip;
     }
 
     static String withSuffix(String tipText) {
@@ -188,18 +193,156 @@ final class MsgStore {
         return tipText != null && tipText.endsWith(SUFFIX);
     }
 
-    /** Rewrites the text of a message object, used to adjust the tip WeChat is about to insert. */
     static void setContent(Object msg, String text) {
-        setString(msg, "Z0", text);
+        setter(msg, profile.setContent, String.class, text);
     }
 
     /**
-     * A row id is only valid when positive; -1 and 0 are the failure codes the storage uses.
-     * Trying the next signature on failure is what turns "insert returned -1" into a real row.
+     * Copy of a message. WeChat's own clone helper copies every field; the manual fallback runs
+     * when a build moves that helper.
+     */
+    static Object cloneMsg(Object src) {
+        try {
+            Object c = XposedHelpers.callStaticMethod(msgClass, profile.cloneMethod, src);
+            if (c != null && msgClass.isInstance(c)) return c;
+        } catch (Throwable ignored) {
+            // fall through
+        }
+        try {
+            Object c = XposedHelpers.newInstance(msgClass);
+            copy(src, c, "getMsgId", "setMsgId", long.class);
+            copy(src, c, profile.getSvrId, profile.setSvrId, long.class);
+            copy(src, c, "getType", "setType", int.class);
+            copy(src, c, "getCreateTime", profile.setCreateTime, long.class);
+            copy(src, c, profile.getTalker, profile.setTalker, String.class);
+            copy(src, c, profile.getContent, profile.setContent, String.class);
+            return c;
+        } catch (Throwable t) {
+            XposedBridge.log("[WeLatch] clone failed: " + t);
+            return null;
+        }
+    }
+
+    private static void copy(Object src, Object dst, String getter, String setter,
+                             Class<?> type) {
+        try {
+            Object value = invoke(src, getter);
+            if (value == null) return;
+            setter(dst, setter, type, value);
+        } catch (Throwable ignored) {
+            // optional field
+        }
+    }
+
+    /**
+     * The tip row: WeChat's own tip text plus the original content preview, kept at the position
+     * of the message it belongs to (same createTime, newer row id -> directly below the message).
+     */
+    static Object buildTip(Object tipSource, Object originalRow, String text) {
+        Object tip = cloneMsg(tipSource);
+        if (tip == null) tip = XposedHelpers.newInstance(msgClass);
+        setter(tip, "setMsgId", long.class, 0L);
+        setter(tip, profile.setSvrId, long.class, 0L);
+        setter(tip, "setType", int.class, TYPE_SYSTEM);
+        setContent(tip, text);
+        long createTime = createTimeOf(originalRow);
+        if (createTime <= 0L) createTime = System.currentTimeMillis();
+        setter(tip, profile.setCreateTime, long.class, createTime);
+        return tip;
+    }
+
+    /**
+     * Content preview appended to the tip: text is quoted, media and app messages get WeChat's
+     * usual bracketed label.
+     */
+    static String previewOf(Object row) {
+        if (row == null) return null;
+        int type = typeOf(row);
+        switch (type) {
+            case 1: {
+                String text = contentOf(row);
+                if (text == null) return null;
+                text = text.replace('\n', ' ').replace('\r', ' ').trim();
+                if (text.isEmpty()) return null;
+                return "\"" + text + "\"";
+            }
+            case 3:
+                return "[图片]";
+            case 34:
+                return "[语音]";
+            case 43:
+                return "[视频]";
+            case 47:
+                return "[表情]";
+            case 42:
+                return "[名片]";
+            case 48:
+                return "[位置]";
+            case 49:
+                return appMsgPreview(contentOf(row));
+            case 10000:
+                return "[系统消息]";
+            default:
+                return "[消息]";
+        }
+    }
+
+    private static String appMsgPreview(String xml) {
+        int type = parseAppType(xml);
+        switch (type) {
+            case 3:
+                return "[音乐]";
+            case 4:
+                return "[视频]";
+            case 6:
+                return "[文件]";
+            case 19:
+                return "[聊天记录]";
+            case 33:
+            case 36:
+                return "[小程序]";
+            case 51:
+                return "[视频号]";
+            case 53:
+            case 57:
+                return "[引用]";
+            case 2000:
+                return "[转账]";
+            case 2001:
+                return "[红包]";
+            default:
+                return "[链接]";
+        }
+    }
+
+    private static int parseAppType(String xml) {
+        if (xml == null) return -1;
+        try {
+            int a = xml.indexOf("<type>");
+            if (a < 0) return -1;
+            a += 6;
+            int b = xml.indexOf("</type>", a);
+            if (b <= a) return -1;
+            return Integer.parseInt(xml.substring(a, b).trim());
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static volatile String lastInsertMethod = "";
+
+    static String lastInsertMethod() {
+        return lastInsertMethod;
+    }
+
+    /**
+     * Insert paths in order. The first one is WeChat's own processAddMsg insert, which writes the
+     * row and then notifies the UI (doNotify + k1/c1 with an "insert" event); the others only
+     * write the table.
      */
     static long insert(Object storage, Object msg) {
         Throwable last = null;
-        for (String name : INSERT_METHODS) {
+        for (String name : profile.insertMethods) {
             try {
                 Object result = XposedHelpers.callMethod(storage, name, msg);
                 long id = result instanceof Number ? ((Number) result).longValue() : 0L;
@@ -218,55 +361,36 @@ final class MsgStore {
 
     // ── reflection helpers ───────────────────────────────────────────────────
 
-    private static String callString(Object target, String getter) {
+    private static Object invoke(Object target, String name) {
+        if (target == null || name == null) return null;
         try {
-            Object v = XposedHelpers.callMethod(target, getter);
-            return v instanceof String ? (String) v : null;
+            Method m = findAccessor(target.getClass(), name, new Class<?>[0]);
+            return m.invoke(target);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static void setString(Object target, String setter, String value) {
+    private static void setter(Object target, String name, Class<?> type, Object value) {
         try {
-            findSetter(setter, String.class).invoke(target, value);
+            findAccessor(target.getClass(), name, type).invoke(target, value);
         } catch (Throwable t) {
-            XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
+            XposedBridge.log("[WeLatch] " + name + " failed: " + t);
         }
     }
 
-    private static void setInt(Object target, String setter, int value) {
-        try {
-            findSetter(setter, int.class).invoke(target, value);
-        } catch (Throwable t) {
-            XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
-        }
-    }
-
-    private static void setLong(Object target, String setter, long value) {
-        try {
-            findSetter(setter, long.class).invoke(target, value);
-        } catch (Throwable t) {
-            XposedBridge.log("[WeLatch] " + setter + " failed: " + t);
-        }
-    }
-
-    /**
-     * XposedHelpers.findMethodExact only calls getDeclaredMethod on the class it is given, and most
-     * MsgInfo setters are declared two levels up: e9 extends ny0.q3 extends hn.c8, and setMsgId /
-     * setType / n1 / a1 live in hn.c8. Looking them up on e9 threw NoSuchMethodError, so the copy
-     * kept its original row id and the first insert came back -1.
-     */
-    private static Method findSetter(String name, Class<?> type) throws NoSuchMethodException {
-        for (Class<?> c = msgClass; c != null && c != Object.class; c = c.getSuperclass()) {
+    /** Walk the hierarchy: most MsgInfo accessors live in a superclass. */
+    private static Method findAccessor(Class<?> start, String name, Class<?>... types)
+            throws NoSuchMethodException {
+        for (Class<?> c = start; c != null && c != Object.class; c = c.getSuperclass()) {
             try {
-                Method method = c.getDeclaredMethod(name, type);
-                method.setAccessible(true);
-                return method;
+                Method m = c.getDeclaredMethod(name, types);
+                m.setAccessible(true);
+                return m;
             } catch (NoSuchMethodException ignored) {
                 // keep walking up
             }
         }
-        throw new NoSuchMethodException(msgClass.getName() + "#" + name + "(" + type + ")");
+        throw new NoSuchMethodException(start.getName() + "#" + name);
     }
 }
