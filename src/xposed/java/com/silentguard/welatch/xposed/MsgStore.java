@@ -24,6 +24,13 @@ import de.robv.android.xposed.XposedHelpers;
 final class MsgStore {
 
     static final int TYPE_SYSTEM = 10000;
+    /**
+     * What WeChat itself writes into field_type for a locally generated system tip: the low 16
+     * bits are 10000, the upper bits are its local-tip flags. f9.W2() checks exactly this value,
+     * and the message table queries only special-case a plain 10000 ("not (type = 10000 and
+     * isSend != 2)"), so a tip stored as plain 10000 is filtered out on reload.
+     */
+    static final int TYPE_TIP = 0x10002710;
     private static final String SUFFIX = "（已保留）";
 
     static final class Profile {
@@ -88,6 +95,37 @@ final class MsgStore {
         }
     };
 
+    /**
+     * Snapshot of a message taken at fetch time. 8.0.80's revoke handler mutates the fetched row
+     * in place (content, type) before calling the update that we intercept, so by the time the
+     * update hook runs the row no longer describes the original message.
+     */
+    static final class Snapshot {
+        final long msgId;
+        final long svrId;
+        final String talker;
+        final int type;
+        final String content;
+        final long createTime;
+
+        Snapshot(long msgId, long svrId, String talker, int type, String content, long createTime) {
+            this.msgId = msgId;
+            this.svrId = svrId;
+            this.talker = talker;
+            this.type = type;
+            this.content = content;
+            this.createTime = createTime;
+        }
+    }
+
+    private static final Map<String, Snapshot> SNAPSHOTS = new LinkedHashMap<String, Snapshot>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Snapshot> eldest) {
+            return size() > 128;
+        }
+    };
+    private static final ThreadLocal<Snapshot> LAST_FETCH = new ThreadLocal<Snapshot>();
+
     private MsgStore() {}
 
     static String revokeClass() { return profile.revokeClass; }
@@ -148,6 +186,30 @@ final class MsgStore {
         synchronized (ROWS) {
             ROWS.put(id, msg);
         }
+        String talker = talkerOf(msg);
+        Snapshot snap = new Snapshot(id, svrIdOf(msg), talker, rawTypeOf(msg),
+                contentOf(msg), createTimeOf(msg));
+        LAST_FETCH.set(snap);
+        synchronized (SNAPSHOTS) {
+            SNAPSHOTS.put(snapKey(talker, id), snap);
+        }
+    }
+
+    private static String snapKey(String talker, long msgId) {
+        return (talker == null ? "" : talker) + '#' + msgId;
+    }
+
+    static void clearLastFetch() {
+        LAST_FETCH.remove();
+    }
+
+    /** The original message as it was loaded, before WeChat turned the row into a tip. */
+    static Snapshot snapshotOf(String talker, long msgId) {
+        Snapshot s = LAST_FETCH.get();
+        if (s != null && s.msgId == msgId) return s;
+        synchronized (SNAPSHOTS) {
+            return SNAPSHOTS.get(snapKey(talker, msgId));
+        }
     }
 
     static Object rowFor(long msgId) {
@@ -187,11 +249,23 @@ final class MsgStore {
         return v instanceof String ? (String) v : null;
     }
 
-    static int typeOf(Object msg) {
+    static long svrIdOf(Object msg) {
+        Object v = field(msg, "field_msgSvrId");
+        if (v instanceof Long) return (Long) v;
+        v = invoke(msg, profile.getSvrId);
+        return v instanceof Long ? (Long) v : 0L;
+    }
+
+    static int rawTypeOf(Object msg) {
         Object v = field(msg, "field_type");
         if (v instanceof Integer) return (Integer) v;
         v = invoke(msg, "getType");
         return v instanceof Integer ? (Integer) v : -1;
+    }
+
+    /** The real type lives in the low 16 bits; the upper bits are WeChat's local flags. */
+    static int typeOf(Object msg) {
+        return rawTypeOf(msg) & 0xFFFF;
     }
 
     static long createTimeOf(Object msg) {
@@ -259,24 +333,51 @@ final class MsgStore {
     }
 
     /**
-     * The tip row: WeChat's own tip text plus the original content preview, kept at the position
-     * of the message it belongs to (same createTime, newer row id -> directly below the message).
+     * The tip row: WeChat's own tip text plus the original content preview, placed directly
+     * below the message it belongs to. The row is stored with WeChat's own local-tip type so
+     * the chat queries treat it like a native revoke tip, and its createTime is one second
+     * after the message so ORDER BY createTime always keeps it below, never tied above.
      */
-    static Object buildTip(Object tipSource, Object originalRow, String text) {
+    static Object buildTip(Object tipSource, Object originalRow, Snapshot original, String text) {
         Object tip = cloneMsg(tipSource);
         if (tip == null) tip = XposedHelpers.newInstance(msgClass);
         setter(tip, "setMsgId", long.class, 0L);
         fieldSet(tip, "field_msgId", 0L);
         setter(tip, profile.setSvrId, long.class, 0L);
         fieldSet(tip, "field_msgSvrId", 0L);
-        setter(tip, "setType", int.class, TYPE_SYSTEM);
-        fieldSet(tip, "field_type", TYPE_SYSTEM);
+        setter(tip, "setType", int.class, TYPE_TIP);
+        fieldSet(tip, "field_type", TYPE_TIP);
         setContent(tip, text);
-        long createTime = createTimeOf(originalRow);
-        if (createTime <= 0L) createTime = System.currentTimeMillis();
+        long createTime = original != null ? original.createTime : createTimeOf(originalRow);
+        if (createTime <= 0L) createTime = System.currentTimeMillis() / 1000L;
+        else createTime += 1L;
         setter(tip, profile.setCreateTime, long.class, createTime);
         fieldSet(tip, "field_createTime", createTime);
         return tip;
+    }
+
+    /**
+     * Copy of what the message was before WeChat rewrote its row into the tip; used when the
+     * original row vanished and has to be put back.
+     */
+    static Object restoreCopy(Object template, Snapshot original) {
+        Object c = cloneMsg(template);
+        if (c == null || original == null) return c;
+        setter(c, "setMsgId", long.class, 0L);
+        fieldSet(c, "field_msgId", 0L);
+        setter(c, profile.setSvrId, long.class, original.svrId);
+        fieldSet(c, "field_msgSvrId", original.svrId);
+        setter(c, "setType", int.class, original.type);
+        fieldSet(c, "field_type", original.type);
+        setContent(c, original.content);
+        setter(c, profile.setCreateTime, long.class, original.createTime);
+        fieldSet(c, "field_createTime", original.createTime);
+        return c;
+    }
+
+    static String previewOf(Snapshot original) {
+        if (original == null) return null;
+        return preview(original.type, original.content);
     }
 
     /**
@@ -285,10 +386,14 @@ final class MsgStore {
      */
     static String previewOf(Object row) {
         if (row == null) return null;
-        int type = typeOf(row);
+        return preview(typeOf(row), contentOf(row));
+    }
+
+    private static String preview(int rawType, String content) {
+        int type = rawType & 0xFFFF;
         switch (type) {
             case 1: {
-                String text = contentOf(row);
+                String text = content;
                 if (text == null) return null;
                 text = text.replace('\n', ' ').replace('\r', ' ').trim();
                 if (text.isEmpty()) return null;
@@ -307,7 +412,7 @@ final class MsgStore {
             case 48:
                 return "[位置]";
             case 49:
-                return appMsgPreview(contentOf(row));
+                return appMsgPreview(content);
             case 10000:
                 return "[系统消息]";
             default:

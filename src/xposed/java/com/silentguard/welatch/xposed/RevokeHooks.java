@@ -39,6 +39,7 @@ final class RevokeHooks {
     private static volatile long publishedMsgId = 0L;
     private static volatile Object pendingTip = null;
     private static volatile Object pendingRow = null;
+    private static volatile MsgStore.Snapshot pendingOriginal = null;
     private static volatile String pendingText = null;
 
     private RevokeHooks() {}
@@ -135,22 +136,25 @@ final class RevokeHooks {
 
             Object original = PENDING_ROW.get();
             if (original == null) original = MsgStore.rowFor(msgId);
-            String text = buildText(tipText, original);
+            MsgStore.Snapshot snapshot = MsgStore.snapshotOf(MsgStore.talkerOf(tip), msgId);
+            String text = buildText(tipText, snapshot, original);
             pendingRow = original;
+            pendingOriginal = snapshot;
             pendingText = text;
-            XposedBridge.log("[WeLatch] update blocked, message kept (msgId=" + msgId + ")");
+            XposedBridge.log("[WeLatch] update blocked, message kept (msgId=" + msgId
+                    + " originalType=" + (snapshot == null ? "?" : snapshot.type) + ")");
 
             if (publishedMsgId == 0L) {
-                publishedMsgId = publish(MsgStore.store(), tip, original, text);
+                publishedMsgId = publish(MsgStore.store(), tip, original, snapshot, text);
             }
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] update intercept failed: " + t);
         }
     }
 
-    private static String buildText(String tipText, Object original) {
+    private static String buildText(String tipText, MsgStore.Snapshot original, Object row) {
         String text = MsgStore.hasSuffix(tipText) ? tipText : MsgStore.withSuffix(tipText);
-        String preview = MsgStore.previewOf(original);
+        String preview = original != null ? MsgStore.previewOf(original) : MsgStore.previewOf(row);
         return preview == null ? text : text + "：" + preview;
     }
 
@@ -161,13 +165,14 @@ final class RevokeHooks {
         return MsgStore.rowFor(msgId) != null;
     }
 
-    private static long publish(Object store, Object tipSource, Object original, String text) {
+    private static long publish(Object store, Object tipSource, Object originalRow,
+                                MsgStore.Snapshot original, String text) {
         if (store == null) {
             XposedBridge.log("[WeLatch] no storage instance yet, deferring the tip");
             return 0L;
         }
         try {
-            Object tip = MsgStore.buildTip(tipSource, original, text);
+            Object tip = MsgStore.buildTip(tipSource, originalRow, original, text);
             long id = MsgStore.insert(store, tip);
             XposedBridge.log("[WeLatch] tip published id=" + id
                     + " via " + MsgStore.lastInsertMethod() + " text=" + text);
@@ -193,8 +198,10 @@ final class RevokeHooks {
                             publishedMsgId = 0L;
                             pendingTip = null;
                             pendingRow = null;
+                            pendingOriginal = null;
                             pendingText = null;
                             PENDING_ROW.remove();
+                            MsgStore.clearLastFetch();
                             XposedBridge.log("[WeLatch] revoke start talker=" + param.args[0]
                                     + " svrId=" + param.args[1]);
                         }
@@ -223,12 +230,14 @@ final class RevokeHooks {
         XposedBridge.log("[WeLatch] revoke end blocked=" + blockedMsgId
                 + " published=" + publishedMsgId);
 
+        MsgStore.Snapshot original = pendingOriginal;
         if (publishedMsgId == 0L && pendingTip != null) {
-            publishedMsgId = publish(store, pendingTip, pendingRow,
+            publishedMsgId = publish(store, pendingTip, pendingRow, original,
                     pendingText != null ? pendingText : MsgStore.contentOf(pendingTip));
         }
         pendingTip = null;
         pendingRow = null;
+        pendingOriginal = null;
         pendingText = null;
 
         if (store == null || talker == null || serverId == 0L || row == null) return;
@@ -237,7 +246,8 @@ final class RevokeHooks {
                     MsgStore.fetchMethod(), String.class, long.class);
             Object still = find.invoke(store, talker, serverId);
             if (still != null) return;
-            long id = MsgStore.insert(store, MsgStore.cloneMsg(row));
+            Object restore = original != null ? MsgStore.restoreCopy(row, original) : MsgStore.cloneMsg(row);
+            long id = MsgStore.insert(store, restore);
             XposedBridge.log("[WeLatch] row had been deleted, restored as id=" + id);
         } catch (Throwable t) {
             XposedBridge.log("[WeLatch] keep-check failed: " + t);
