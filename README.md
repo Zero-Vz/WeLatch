@@ -103,3 +103,16 @@ scripts/build_apk.sh         aapt2 + javac + d8 + zipalign + apksigner
    会解析编译后的二进制清单校验这一点，构建末尾会自动跑，不通过就失败。
 2. **签名密钥固定在 `keystore/welatch.p12`**（自签名、口令 `welatch`，个人模块用途）。
    每次 CI 重新生成密钥会导致覆盖安装时报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。
+
+## 1.5.0（适配微信 8.0.80_3202）
+
+8.0.80 把相关混淆名全部换掉，模块按版本 Profile 解析（`MsgStore`）：
+8.0.80 用 `c61.t.c` / `com.tencent.mm.storage.g9` / `com.tencent.mm.storage.f9`，取消息 `k4`、
+写回 `Nd`、插入并通知 `Yb`、清理任务 `c61.q`；8.0.79 仍走原有映射。字段统一用 ORM 列名字段
+（`field_content` 等）读写，不受访问器改名影响。
+
+提示定位到被撤回消息的下方：提示行的 createTime 复制原消息的 createTime，加上更大的 msgId，
+按时间+msgId 排序就紧跟原消息。
+
+提示文本追加原消息预览：`"xx" 撤回了一条消息（已保留）："文字"`；语音 `：[语音]`、图片 `：[图片]`，
+视频/表情/名片/位置/文件/链接/小程序/转账/红包等按类型显示对应 `[...]` 标签。
