@@ -156,13 +156,23 @@ final class MsgStore {
         }
     }
 
+    /*
+     * Fields carry the database column names (field_msgId, field_msgSvrId, field_type,
+     * field_createTime, field_talker, field_content) and stay the same across WeChat builds,
+     * while the accessor methods get renamed each release. Read the field first, use the
+     * version's accessor only as a fallback.
+     */
     static long msgIdOf(Object msg) {
-        Object v = invoke(msg, "getMsgId");
+        Object v = field(msg, "field_msgId");
+        if (v instanceof Long) return (Long) v;
+        v = invoke(msg, "getMsgId");
         return v instanceof Long ? (Long) v : 0L;
     }
 
     static String talkerOf(Object msg) {
-        Object v = invoke(msg, profile.getTalker);
+        Object v = field(msg, "field_talker");
+        if (v instanceof String) return (String) v;
+        v = invoke(msg, profile.getTalker);
         return v instanceof String ? (String) v : null;
     }
 
@@ -178,12 +188,16 @@ final class MsgStore {
     }
 
     static int typeOf(Object msg) {
-        Object v = invoke(msg, "getType");
+        Object v = field(msg, "field_type");
+        if (v instanceof Integer) return (Integer) v;
+        v = invoke(msg, "getType");
         return v instanceof Integer ? (Integer) v : -1;
     }
 
     static long createTimeOf(Object msg) {
-        Object v = invoke(msg, "getCreateTime");
+        Object v = field(msg, "field_createTime");
+        if (v instanceof Long) return (Long) v;
+        v = invoke(msg, "getCreateTime");
         return v instanceof Long ? (Long) v : 0L;
     }
 
@@ -252,12 +266,16 @@ final class MsgStore {
         Object tip = cloneMsg(tipSource);
         if (tip == null) tip = XposedHelpers.newInstance(msgClass);
         setter(tip, "setMsgId", long.class, 0L);
+        fieldSet(tip, "field_msgId", 0L);
         setter(tip, profile.setSvrId, long.class, 0L);
+        fieldSet(tip, "field_msgSvrId", 0L);
         setter(tip, "setType", int.class, TYPE_SYSTEM);
+        fieldSet(tip, "field_type", TYPE_SYSTEM);
         setContent(tip, text);
         long createTime = createTimeOf(originalRow);
         if (createTime <= 0L) createTime = System.currentTimeMillis();
         setter(tip, profile.setCreateTime, long.class, createTime);
+        fieldSet(tip, "field_createTime", createTime);
         return tip;
     }
 
