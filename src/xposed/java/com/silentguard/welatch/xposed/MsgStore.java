@@ -1,5 +1,6 @@
 package com.silentguard.welatch.xposed;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -165,8 +166,14 @@ final class MsgStore {
         return v instanceof String ? (String) v : null;
     }
 
+    /**
+     * Reads the content field directly. 8.0.80's f9.j() override parses voice/video payloads
+     * before returning, which the tip preview does not need and should not risk.
+     */
     static String contentOf(Object msg) {
-        Object v = invoke(msg, profile.getContent);
+        Object v = field(msg, "field_content");
+        if (v instanceof String) return (String) v;
+        v = invoke(msg, profile.getContent);
         return v instanceof String ? (String) v : null;
     }
 
@@ -195,6 +202,9 @@ final class MsgStore {
 
     static void setContent(Object msg, String text) {
         setter(msg, profile.setContent, String.class, text);
+        if (!text.equals(contentOf(msg))) {
+            fieldSet(msg, "field_content", text);
+        }
     }
 
     /**
@@ -360,6 +370,38 @@ final class MsgStore {
     }
 
     // ── reflection helpers ───────────────────────────────────────────────────
+
+    private static Object field(Object target, String name) {
+        if (target == null) return null;
+        for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // keep walking up
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static void fieldSet(Object target, String name, Object value) {
+        for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(target, value);
+                return;
+            } catch (NoSuchFieldException ignored) {
+                // keep walking up
+            } catch (Throwable t) {
+                XposedBridge.log("[WeLatch] field " + name + " failed: " + t);
+                return;
+            }
+        }
+    }
 
     private static Object invoke(Object target, String name) {
         if (target == null || name == null) return null;
